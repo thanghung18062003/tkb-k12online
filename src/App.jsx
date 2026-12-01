@@ -241,13 +241,17 @@ export default function App() {
       {/* Header */}
       <header className="app-header">
         <div className="header-brand">
-          <div className="header-icon">
-            <Calendar size={26} />
+          <div className="header-logo-wrap">
+            <img
+              src="./logo-da-phuoc.jpg"
+              alt="Logo Trường THPT Đa Phước"
+              className="header-logo-img"
+            />
           </div>
           <div>
             <h1>Phần mềm Hỗ trợ Nhập Thời Khóa Biểu K12Online</h1>
             <p>
-              Tự động đọc sheet &quot;HS&quot; từ TKB trường và điền vào file mẫu K12Online (giữ nguyên 100% hộp thả có sẵn)
+              Trường THPT Đa Phước · Tự động đọc sheet &quot;HS&quot; và điền vào file mẫu K12Online (giữ nguyên 100% hộp thả)
             </p>
           </div>
         </div>
