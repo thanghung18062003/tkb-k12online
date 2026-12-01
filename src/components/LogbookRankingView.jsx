@@ -70,6 +70,7 @@ export default function LogbookRankingView() {
   const [tieBreakBySignedCount, setTieBreakBySignedCount] = useState(true);
   const [scoreOverrides, setScoreOverrides] = useState({});
   const [excludedDates, setExcludedDates] = useState([]);
+  const [customHolidayInput, setCustomHolidayInput] = useState('');
 
   // View tabs
   const [subTab, setSubTab] = useState('rankings'); // 'rankings' | 'anomalies' | 'unsigned' | 'detail' | 'bienban'
@@ -736,67 +737,6 @@ export default function LogbookRankingView() {
                 </>
               )}
             </div>
-
-            {availableDays.length > 0 && (
-              <div
-                style={{
-                  marginTop: 10,
-                  paddingTop: 10,
-                  borderTop: '1px dashed #bfdbfe',
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <span style={{ fontSize: '0.83rem', fontWeight: 700, color: '#1e3a8a' }}>
-                  Chọn ngày nghỉ (không tính điểm &amp; không tính ký):
-                </span>
-                {availableDays.map((d) => {
-                  const checked = excludedDates.includes(d.key);
-                  return (
-                    <label
-                      key={d.key}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        padding: '4px 10px',
-                        borderRadius: 999,
-                        fontSize: '0.8rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        background: checked ? '#fef2f2' : '#ffffff',
-                        color: checked ? '#991b1b' : '#334155',
-                        border: `1px solid ${checked ? '#fca5a5' : '#cbd5e1'}`,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setExcludedDates((prev) =>
-                            prev.includes(d.key)
-                              ? prev.filter((x) => x !== d.key)
-                              : [...prev, d.key]
-                          )
-                        }
-                      />
-                      <span>{d.label}</span>
-                    </label>
-                  );
-                })}
-                {excludedDates.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => setExcludedDates([])}
-                  >
-                    Bỏ chọn hết
-                  </button>
-                )}
-              </div>
-            )}
           </div>
 
           {/* KPIs */}
@@ -847,6 +787,102 @@ export default function LogbookRankingView() {
                 Xuất Excel GV sai điểm
               </button>
             </div>
+          </div>
+
+          {/* Holiday Selector Card (positioned right above the 5 tabs so it is always visible) */}
+          <div
+            className="card"
+            style={{
+              padding: '12px 18px',
+              marginBottom: 14,
+              background: '#fff7ed',
+              borderColor: '#fed7aa',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#9a3412' }}>
+              Ngày nghỉ (không tính điểm &amp; không tính ký):
+            </span>
+            {availableDays.map((d) => {
+              const checked = excludedDates.includes(d.key);
+              return (
+                <label
+                  key={d.key}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    background: checked ? '#dc2626' : '#ffffff',
+                    color: checked ? '#ffffff' : '#334155',
+                    border: `1px solid ${checked ? '#dc2626' : '#cbd5e1'}`,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setExcludedDates((prev) =>
+                        prev.includes(d.key)
+                          ? prev.filter((x) => x !== d.key)
+                          : [...prev, d.key]
+                      )
+                    }
+                  />
+                  <span>{d.label}</span>
+                </label>
+              );
+            })}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <input
+                type="text"
+                placeholder="Hoặc nhập ngày (vd: 24/11)"
+                value={customHolidayInput}
+                onChange={(e) => setCustomHolidayInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && customHolidayInput.trim()) {
+                    const v = customHolidayInput.trim();
+                    if (!excludedDates.includes(v)) setExcludedDates([...excludedDates, v]);
+                    setCustomHolidayInput('');
+                  }
+                }}
+                style={{
+                  padding: '4px 9px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.8rem',
+                  width: 170,
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  const v = customHolidayInput.trim();
+                  if (!v) return;
+                  if (!excludedDates.includes(v)) setExcludedDates([...excludedDates, v]);
+                  setCustomHolidayInput('');
+                }}
+              >
+                + Thêm ngày nghỉ
+              </button>
+            </div>
+            {excludedDates.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setExcludedDates([])}
+              >
+                Bỏ chọn hết ({excludedDates.length})
+              </button>
+            )}
           </div>
 
           <section className="card preview-card">
