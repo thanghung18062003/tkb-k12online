@@ -654,7 +654,9 @@ export default function LogbookRankingView() {
                               <th>Có điểm chưa ký (đã loại)</th>
                               <th>Tổng điểm hợp lệ</th>
                               <th>Điểm TB</th>
-                              <th>Điểm K12 gốc</th>
+                              <th title="Tổng điểm do K12Online báo cáo trong tuần (nếu có). Số + là điểm K12 cộng thừa từ tiết chưa ký hoặc nhập lố.">
+                                Tổng điểm K12 gốc
+                              </th>
                               <th>GVCN chốt tuần</th>
                               <th>Tình trạng</th>
                             </tr>
@@ -703,7 +705,11 @@ export default function LogbookRankingView() {
                                   {r.k12TotalScore !== null ? (
                                     <span>
                                       {r.k12TotalScore}
-                                      {r.k12Diff !== 0 && (
+                                      {r.k12Diff === 0 ? (
+                                        <span style={{ fontSize: '0.75rem', color: '#16a34a', marginLeft: 5 }}>
+                                          (Khớp)
+                                        </span>
+                                      ) : (
                                         <span
                                           style={{
                                             fontSize: '0.75rem',
@@ -711,7 +717,7 @@ export default function LogbookRankingView() {
                                             marginLeft: 5,
                                           }}
                                         >
-                                          ({r.k12Diff > 0 ? `+${r.k12Diff}` : r.k12Diff})
+                                          ({r.k12Diff > 0 ? `+${r.k12Diff}đ K12 cộng thừa` : `lệch ${r.k12Diff}`})
                                         </span>
                                       )}
                                     </span>
@@ -776,7 +782,13 @@ export default function LogbookRankingView() {
                             {a.dayLabel} · {a.session} · Tiết {a.period}
                           </td>
                           <td>
-                            <div>{a.subject}</div>
+                            <div>
+                              {a.subject || (
+                                <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>
+                                  (K12 chưa ghi môn)
+                                </span>
+                              )}
+                            </div>
                             <div style={{ fontSize: '0.76rem', color: '#64748b' }}>{a.teacher}</div>
                           </td>
                           <td>
@@ -888,7 +900,13 @@ export default function LogbookRankingView() {
                           <td>
                             {u.dayLabel} · {u.session} · Tiết {u.period}
                           </td>
-                          <td>{u.subject || '—'}</td>
+                          <td>
+                            {u.subject || (
+                              <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>
+                                (K12 chưa ghi môn)
+                              </span>
+                            )}
+                          </td>
                           <td>{u.teacher || '—'}</td>
                           <td>
                             {u.score !== null ? <b>{u.score}</b> : '—'}
@@ -969,7 +987,13 @@ export default function LogbookRankingView() {
                                 <span className="badge badge-amber">Chưa ký</span>
                               )}
                             </td>
-                            <td>{e.subject}</td>
+                            <td>
+                              {e.subject || (
+                                <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>
+                                  (K12 chưa ghi môn)
+                                </span>
+                              )}
+                            </td>
                             <td>{e.teacher}</td>
                             <td>
                               <b>{e.score ?? '—'}</b>

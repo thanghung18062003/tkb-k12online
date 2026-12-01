@@ -238,11 +238,25 @@ export function getK12CollectorCode() {
   // Step 1: Collect all classes (works whether started from /Classroom/list OR /Classroom/detail/...)
   let classList = extractClassesFromDoc(document);
   const seenIds = new Set(classList.map((c) => c.classroomId));
+  let listFormInfo = location.pathname.includes('/Classroom/list') ? findListFormParams(document) : null;
+  const listPageUrl = \`\${location.origin}/\${schoolCode}/page/Software/School/ClassLogbook/Admin/Classroom/list?menuId=\${encodeURIComponent(menuId)}&m=\${encodeURIComponent(mParam)}&site=\${encodeURIComponent(siteId)}\`;
+  let listWeekDetected = '';
+  const detectWeekFromDoc = (doc) => {
+    const wSel = findWeekSelect(doc);
+    if (wSel && wSel.value) return wSel.value;
+    let hint = '';
+    doc.querySelectorAll('.select2-selection__rendered').forEach((el) => {
+      const m = clean(el.textContent).match(/Tuần\\s*(\\d+)/i);
+      if (m) hint = m[1];
+    });
+    return hint;
+  };
+  if (location.pathname.includes('/Classroom/list')) {
+    listWeekDetected = detectWeekFromDoc(document);
+  }
 
   try {
     let listDoc = document;
-    let listFormInfo = location.pathname.includes('/Classroom/list') ? findListFormParams(document) : null;
-    const listPageUrl = \`\${location.origin}/\${schoolCode}/page/Software/School/ClassLogbook/Admin/Classroom/list?menuId=\${encodeURIComponent(menuId)}&m=\${encodeURIComponent(mParam)}&site=\${encodeURIComponent(siteId)}\`;
 
     if (classList.length === 0) {
       const listHtml = await (await fetch(listPageUrl, { credentials: 'include' })).text();
@@ -590,6 +604,39 @@ export function getK12CollectorCode() {
     logEl.textContent = '';
     const selectedWeek = weekSelectEl.value;
     const selectedWeekLabel = weekSelectEl.options[weekSelectEl.selectedIndex]?.textContent || ('Tuần ' + selectedWeek);
+
+    // Sync Classroom/list summary numbers with selectedWeek (or clear stale numbers from another week)
+    if (listWeekDetected !== selectedWeek) {
+      let syncedMap = {};
+      if (listFormInfo) {
+        try {
+          const listSyncUrl = new URL(listPageUrl);
+          listSyncUrl.searchParams.set('week', selectedWeek);
+          for (let pg = 1; pg <= 3; pg++) {
+            const syncHtml = await postRedraw(
+              listFormInfo.map.page || 'Software.School.ClassLogbook.Admin.Classroom.list',
+              { ...listFormInfo.map, itemsPerPage: '100', pageNo: String(pg), week: selectedWeek, _lastUrl: listSyncUrl.href }
+            );
+            const syncDoc = new DOMParser().parseFromString(syncHtml, 'text/html');
+            const rows = extractClassesFromDoc(syncDoc);
+            rows.forEach((r) => { syncedMap[r.classroomId] = r; });
+            if (rows.length < 20) break;
+          }
+        } catch {
+          syncedMap = {};
+        }
+      }
+      classList = classList.map((c) => {
+        const s = syncedMap[c.classroomId];
+        return {
+          ...c,
+          summaryTotalPeriods: s ? s.summaryTotalPeriods : null,
+          summarySigned: s ? s.summarySigned : null,
+          summaryScore: s ? s.summaryScore : null,
+        };
+      });
+    }
+
     const results = new Array(classList.length);
     let completed = 0;
 
