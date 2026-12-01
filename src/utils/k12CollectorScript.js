@@ -573,7 +573,24 @@ export function getK12CollectorCode() {
     }
 
     const table = doc.querySelector('.detail-content table, table.layout-c, table');
-    if (!table) return { className, entries: [] };
+    // Detect "GVCN Đã ký" purple badge outside the period table
+    let gvcnSigned = false;
+    const statusAreaClone = doc.body ? doc.body.cloneNode(true) : null;
+    if (statusAreaClone) {
+      statusAreaClone.querySelectorAll('table').forEach((t) => t.remove());
+      const headerTxt = clean(statusAreaClone.textContent);
+      if (/GVCN\\s*đã\\s*ký/i.test(headerTxt) && !/GVCN\\s*chưa\\s*ký/i.test(headerTxt)) {
+        gvcnSigned = true;
+      }
+    }
+    if (!table) {
+      return {
+        className,
+        gvcnSigned,
+        gvcnStatus: gvcnSigned ? 'GVCN đã ký' : '--',
+        entries: [],
+      };
+    }
 
     const headers = Array.from(table.querySelectorAll('thead th')).map((th) => clean(th.textContent));
     const dayColStart = headers.findIndex((h) => /^Thứ\\s/i.test(h));
@@ -616,6 +633,8 @@ export function getK12CollectorCode() {
     return {
       className,
       classroomId: fallbackClass.classroomId,
+      gvcnSigned,
+      gvcnStatus: gvcnSigned ? 'GVCN đã ký' : '--',
       summaryTotalPeriods: fallbackClass.summaryTotalPeriods,
       summarySigned: fallbackClass.summarySigned,
       summaryScore: fallbackClass.summaryScore,

@@ -1,14 +1,24 @@
 import assert from 'node:assert/strict';
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import * as XLSX from 'xlsx';
 import {
   analyzeLogbookData,
   parseClassSummaryExcel,
   parseTeacherSummaryExcel,
 } from '../src/utils/logbookAnalyzer.js';
+import {
+  DEFAULT_BIEN_BAN_TEACHERS,
+  computeBienBanRows,
+  exportBienBanXlsx,
+  exportWrongScoreTeachersXlsx,
+  parseBienBanTemplate,
+} from '../src/utils/bienBanBuilder.js';
 import { getK12BookmarkletHref, getK12CollectorCode } from '../src/utils/k12CollectorScript.js';
 import { createSampleLogbookPayload } from '../src/utils/logbookSample.js';
 
-function runLogbookTests() {
+const xmlTools = { DOMParser, XMLSerializer };
+
+async function runLogbookTests() {
   console.log('1. Validating Bookmarklet & Console collector script syntax...');
   const scriptCode = getK12CollectorCode();
   new Function(scriptCode);
@@ -97,7 +107,175 @@ function runLogbookTests() {
   assert.equal(parsedTeachers[0].teacher, 'Châu Huy');
   assert.equal(parsedTeachers[0].mainSigned, 16);
 
+  console.log('4. Testing Bien Ban rows, multi-week .xlsx surgical update, and wrong-score Excel...');
+  const bbPayload = {
+    schoolYear: 'Năm học 2026-2027',
+    semester: 'Học kì I',
+    week: '12',
+    weekLabel: 'Tuần 12',
+    classes: [
+      {
+        className: '10A14',
+        gvcnSigned: true,
+        entries: [
+          {
+            dayLabel: 'Thứ hai (23/11/2026)',
+            session: 'Sáng',
+            period: 1,
+            signed: true,
+            subject: 'Toán',
+            teacher: 'Nguyễn Thúy Ngọc',
+            score: 40,
+            comment: 'Tốt',
+          },
+        ],
+      },
+      {
+        className: '10A5',
+        gvcnSigned: false,
+        entries: [
+          {
+            dayLabel: 'Thứ hai (23/11/2026)',
+            session: 'Sáng',
+            period: 1,
+            signed: false,
+            subject: 'TNHN',
+            teacher: 'Lê Phú Hải',
+            lesson: '',
+            score: null,
+            comment: '',
+          },
+          {
+            dayLabel: 'Thứ hai (23/11/2026)',
+            session: 'Sáng',
+            period: 2,
+            signed: false,
+            subject: 'TNHN',
+            teacher: 'Lê Phú Hải',
+            lesson: '',
+            score: null,
+            comment: '',
+          },
+        ],
+      },
+      {
+        className: '11A2',
+        gvcnSigned: true,
+        entries: [
+          {
+            dayLabel: 'Thứ tư (25/11/2026)',
+            session: 'Sáng',
+            period: 3,
+            signed: false,
+            subject: 'Toán',
+            teacher: 'Nguyễn Thị Hà Thi',
+            lesson: 'Bài 5',
+            score: 40,
+            comment: 'Khá',
+          },
+          {
+            dayLabel: 'Thứ tư (25/11/2026)',
+            session: 'Sáng',
+            period: 4,
+            signed: false,
+            subject: 'Toán',
+            teacher: 'Nguyễn Thị Hà Thi',
+            lesson: 'Bài 5',
+            score: 40,
+            comment: 'Khá',
+          },
+        ],
+      },
+      {
+        className: '11A3',
+        gvcnSigned: true,
+        entries: [
+          {
+            dayLabel: 'Thứ năm (26/11/2026)',
+            session: 'Chiều',
+            period: 2,
+            signed: true,
+            subject: 'Ngoại ngữ',
+            teacher: 'Trương Thị Bich Liên', // NFD + missing accent test
+            score: 40,
+            comment: 'Tốt',
+          },
+        ],
+      },
+    ],
+  };
+
+  const bbRows = computeBienBanRows({
+    teachers: DEFAULT_BIEN_BAN_TEACHERS,
+    logbookPayload: bbPayload,
+  });
+
+  const hai = bbRows.find((r) => r.name === 'Lê Phú Hải');
+  assert.equal(hai.gvcnText, '', 'Non-GVCN has blank GVCN column');
+  assert.equal(hai.gvbmText, 'Chưa NX, ký tiết 1,2 sáng 23/11 10A5');
+
+  const thi = bbRows.find((r) => r.name === 'Nguyễn Thị Hà Thi');
+  assert.equal(thi.gvcnText, 'Chưa có dữ liệu', '12A15 not in payload');
+  assert.equal(thi.gvbmText, 'Chưa ký tiết 3,4 sáng 25/11 11A2');
+
+  const ngoc = bbRows.find((r) => r.name === 'Nguyễn Thúy Ngọc');
+  assert.equal(ngoc.gvcnText, 'Đầy đủ', '10A14 has GVCN Đã ký -> Đầy đủ');
+  assert.equal(ngoc.gvbmText, 'Đầy đủ');
+
+  const tri = bbRows.find((r) => r.name === 'Phạm Cao Trí');
+  assert.equal(tri.gvcnText, 'Chưa ký', '10A5 has gvcnSigned false -> Chưa ký');
+
+  const lien = bbRows.find((r) => r.name === 'Trương Thị Bích Liên');
+  assert.equal(lien.gvcnText, 'Đầy đủ');
+  assert.equal(lien.gvbmText, 'Đầy đủ');
+
+  // Export Week 12 -> Re-parse -> Surgically export Week 13 -> Verify Week 12 & 13 both preserved!
+  const w12Bytes = await exportBienBanXlsx({
+    weekNumber: '12',
+    computedRows: bbRows,
+    xmlTools,
+  });
+  const parsedTemplate = await parseBienBanTemplate(w12Bytes, xmlTools);
+  assert.equal(parsedTemplate.teachers.length, 70);
+  assert.ok(parsedTemplate.weekColumns['12']);
+  assert.ok(parsedTemplate.weekColumns['13']);
+
+  const bbRowsW13 = computeBienBanRows({
+    teachers: parsedTemplate.teachers,
+    logbookPayload: bbPayload,
+  }).map((r) => (r.name === 'Lê Phú Hải' ? { ...r, gvbmText: 'Đầy đủ' } : r));
+  const w13Bytes = await exportBienBanXlsx({
+    templateData: parsedTemplate,
+    weekNumber: '13',
+    computedRows: bbRowsW13,
+    xmlTools,
+  });
+  const verifyWb = XLSX.read(w13Bytes, { type: 'array' });
+  const verifyRows = XLSX.utils.sheet_to_json(verifyWb.Sheets[verifyWb.SheetNames[0]], {
+    header: 1,
+    defval: '',
+  });
+  const haiRow = verifyRows.find((row) => String(row[1]).includes('Lê Phú Hải'));
+  assert.equal(haiRow[3], 'Chưa NX, ký tiết 1,2 sáng 23/11 10A5', 'Week 12 GVBM preserved!');
+  assert.equal(haiRow[5], 'Đầy đủ', 'Week 13 GVBM written!');
+
+  // Wrong-score teachers Excel
+  const wrongScoreBytes = exportWrongScoreTeachersXlsx({
+    analysis: res,
+    maxScorePerPeriod: 40,
+  });
+  const wrongWb = XLSX.read(wrongScoreBytes, { type: 'array' });
+  assert.deepEqual(wrongWb.SheetNames, ['GV nhap sai diem', 'GV nhap diem chua ky']);
+  const wrongSheet1 = XLSX.utils.sheet_to_json(wrongWb.Sheets['GV nhap sai diem'], {
+    header: 1,
+    defval: '',
+  });
+  assert.ok(wrongSheet1.some((row) => String(row[1]).includes('Trần Thị Diễm Hương')));
+
   console.log('ALL LOGBOOK TESTS PASSED!');
 }
 
-runLogbookTests();
+runLogbookTests().catch((err) => {
+  console.error('LOGBOOK TEST FAILED:', err);
+  process.exit(1);
+});

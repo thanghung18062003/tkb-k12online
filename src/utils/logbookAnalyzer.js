@@ -295,7 +295,13 @@ export function analyzeLogbookData({
       anomalyCount,
       k12TotalScore,
       k12Diff,
-      gvcnStatus: summaryInfo?.gvcnStatus || cls.gvcnStatus || '--',
+      gvcnSigned:
+        Boolean(cls.gvcnSigned) ||
+        (/đã\s*ký/i.test(summaryInfo?.gvcnStatus || cls.gvcnStatus || '') &&
+          !/chưa\s*ký/i.test(summaryInfo?.gvcnStatus || cls.gvcnStatus || '')),
+      gvcnStatus:
+        summaryInfo?.gvcnStatus ||
+        (cls.gvcnSigned ? 'GVCN đã ký' : cls.gvcnStatus || '--'),
       entries,
     });
   }

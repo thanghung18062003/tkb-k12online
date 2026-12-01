@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCopy,
+  ClipboardList,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -22,8 +23,29 @@ import {
   parseClassSummaryExcel,
   parseTeacherSummaryExcel,
 } from '../utils/logbookAnalyzer.js';
+import {
+  DEFAULT_BIEN_BAN_TEACHERS,
+  computeBienBanRows,
+  exportBienBanXlsx,
+  exportWrongScoreTeachersXlsx,
+  parseBienBanTemplate,
+} from '../utils/bienBanBuilder.js';
 import { getK12BookmarkletHref, getK12CollectorCode } from '../utils/k12CollectorScript.js';
 import { createSampleLogbookPayload } from '../utils/logbookSample.js';
+
+function triggerXlsxDownload(bytes, filename) {
+  const blob = new Blob([bytes], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 const K12_LOGBOOK_URL =
   'https://hcm.k12online.vn/79000807/page/Software/School/ClassLogbook/Admin/Classroom/list?&&roles[0]=64bb52e205f1479a3c000708&roles[1]=5a52cdc5e138230385181692&hideInModule=0&isDisplayedInModule=0&isModuleRootMenu=0&showWhenHaveChild=0&targetBlank=0&menuId=68f3031f2a75cd29d80b1d54&m=68ee078eb693496395098e66&site=2003502';
@@ -48,15 +70,24 @@ export default function LogbookRankingView() {
   const [scoreOverrides, setScoreOverrides] = useState({});
 
   // View tabs
-  const [subTab, setSubTab] = useState('rankings'); // 'rankings' | 'anomalies' | 'unsigned' | 'detail'
+  const [subTab, setSubTab] = useState('rankings'); // 'rankings' | 'anomalies' | 'unsigned' | 'detail' | 'bienban'
   const [unsignedFilterClass, setUnsignedFilterClass] = useState('ALL');
   const [unsignedSearch, setUnsignedSearch] = useState('');
   const [onlyWithContent, setOnlyWithContent] = useState(true);
   const [selectedDetailClass, setSelectedDetailClass] = useState('');
 
+  // Bien ban state
+  const [bienBanTemplate, setBienBanTemplate] = useState(null);
+  const [bienBanFileName, setBienBanFileName] = useState('');
+  const [bienBanWeek, setBienBanWeek] = useState('');
+  const [bienBanFilter, setBienBanFilter] = useState('ALL'); // 'ALL' | 'NOT_FULL' | 'GVCN_UNSIGNED'
+  const [bienBanSearch, setBienBanSearch] = useState('');
+  const [isExportingBienBan, setIsExportingBienBan] = useState(false);
+
   const jsonInputRef = useRef(null);
   const classSummaryRef = useRef(null);
   const teacherSummaryRef = useRef(null);
+  const bienBanInputRef = useRef(null);
   const bookmarkletAnchorRef = useRef(null);
 
   useEffect(() => {
@@ -91,6 +122,99 @@ export default function LogbookRankingView() {
       analysis.classResults[0]
     );
   }, [analysis, selectedDetailClass]);
+
+  const targetBienBanWeek = useMemo(() => {
+    if (bienBanWeek) return bienBanWeek;
+    if (analysis?.week) return String(Number(analysis.week) || 12);
+    return '12';
+  }, [bienBanWeek, analysis]);
+
+  const bienBanWeekChoices = useMemo(() => {
+    if (bienBanTemplate && Object.keys(bienBanTemplate.weekColumns).length > 0) {
+      return Object.keys(bienBanTemplate.weekColumns).sort((a, b) => Number(a) - Number(b));
+    }
+    const base = ['12', '13', '14', '15', '16', '17'];
+    if (analysis?.week && !base.includes(String(analysis.week))) {
+      return [String(analysis.week), ...base].sort((a, b) => Number(a) - Number(b));
+    }
+    return base;
+  }, [bienBanTemplate, analysis]);
+
+  const bienBanRows = useMemo(() => {
+    if (!logbookPayload) return [];
+    const teachers = bienBanTemplate?.teachers || DEFAULT_BIEN_BAN_TEACHERS;
+    return computeBienBanRows({
+      teachers,
+      logbookPayload,
+      classSummaryMap,
+    });
+  }, [logbookPayload, bienBanTemplate, classSummaryMap]);
+
+  const filteredBienBanRows = useMemo(() => {
+    return bienBanRows.filter((r) => {
+      if (bienBanFilter === 'NOT_FULL' && r.gvbmText === 'Đầy đủ') return false;
+      if (bienBanFilter === 'GVCN_UNSIGNED' && r.gvcnText !== 'Chưa ký') return false;
+      if (bienBanSearch.trim()) {
+        const q = bienBanSearch.trim().toLowerCase();
+        return (
+          r.name.toLowerCase().includes(q) ||
+          r.gvcnClass.toLowerCase().includes(q) ||
+          r.gvbmText.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [bienBanRows, bienBanFilter, bienBanSearch]);
+
+  const handleBienBanUpload = async (file) => {
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const parsed = await parseBienBanTemplate(buf);
+      setBienBanTemplate(parsed);
+      setBienBanFileName(file.name);
+      if (analysis?.week && parsed.weekColumns[String(analysis.week)]) {
+        setBienBanWeek(String(analysis.week));
+      } else {
+        const firstW = Object.keys(parsed.weekColumns).sort((a, b) => Number(a) - Number(b))[0];
+        if (firstW) setBienBanWeek(firstW);
+      }
+    } catch (err) {
+      setErrorMsg(`Lỗi đọc file Biên bản (${file.name}): ${err.message}`);
+    }
+  };
+
+  const handleExportBienBan = async () => {
+    if (!logbookPayload || bienBanRows.length === 0) return;
+    setIsExportingBienBan(true);
+    setErrorMsg('');
+    try {
+      const bytes = await exportBienBanXlsx({
+        templateData: bienBanTemplate,
+        weekNumber: targetBienBanWeek,
+        computedRows: bienBanRows,
+        schoolYear: analysis?.schoolYear || 'NĂM HỌC 2026-2027',
+      });
+      const today = new Date().toISOString().slice(0, 10);
+      triggerXlsxDownload(bytes, `BienBan_SoDauBai_Tuan_${targetBienBanWeek}_${today}.xlsx`);
+    } catch (err) {
+      setErrorMsg(`Lỗi xuất Excel Biên bản: ${err.message}`);
+    } finally {
+      setIsExportingBienBan(false);
+    }
+  };
+
+  const handleExportWrongScores = () => {
+    if (!analysis) return;
+    const bytes = exportWrongScoreTeachersXlsx({
+      analysis,
+      maxScorePerPeriod: Number(maxScorePerPeriod) || 40,
+    });
+    const wk = analysis.week ? `Tuan_${analysis.week}_` : '';
+    const today = new Date().toISOString().slice(0, 10);
+    triggerXlsxDownload(bytes, `GV_NhapSaiDiem_${wk}${today}.xlsx`);
+  };
 
   const loadJsonPayload = (text, label) => {
     setErrorMsg('');
@@ -641,10 +765,14 @@ export default function LogbookRankingView() {
               <div className="kpi-sub">Điểm &gt; {maxScorePerPeriod} hoặc đã ký thiếu điểm</div>
             </div>
 
-            <div className="kpi-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <button type="button" className="btn btn-success" onClick={handleExportExcel}>
-                <Download size={17} />
+            <div className="kpi-card" style={{ display: 'flex', flexDirection: 'column', gap: 6, justifyContent: 'center' }}>
+              <button type="button" className="btn btn-success btn-sm" style={{ justifyContent: 'center' }} onClick={handleExportExcel}>
+                <Download size={15} />
                 Xuất Excel Xếp hạng
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" style={{ justifyContent: 'center' }} onClick={handleExportWrongScores}>
+                <FileSpreadsheet size={15} />
+                Xuất Excel GV sai điểm
               </button>
             </div>
           </div>
@@ -659,6 +787,15 @@ export default function LogbookRankingView() {
                 >
                   <Award size={16} />
                   Bảng Xếp Hạng Khối 10 / 11 / 12
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${subTab === 'bienban' ? 'active' : ''}`}
+                  onClick={() => setSubTab('bienban')}
+                >
+                  <ClipboardList size={16} />
+                  Biên bản kiểm tra (GVBM &amp; GVCN)
+                  <span className="tab-count">{bienBanRows.length}</span>
                 </button>
                 <button
                   type="button"
@@ -809,6 +946,15 @@ export default function LogbookRankingView() {
             {/* Subtab 2: Anomalies */}
             {subTab === 'anomalies' && (
               <div className="warnings-wrap">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                  <div style={{ fontSize: '0.86rem', color: '#475569' }}>
+                    Danh sách các tiết giáo viên nhập điểm vượt {maxScorePerPeriod}, điểm âm, hoặc đã ký nhưng bỏ trống điểm:
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleExportWrongScores}>
+                    <Download size={15} />
+                    Xuất Excel GV nhập sai điểm (.xlsx)
+                  </button>
+                </div>
                 {analysis.allAnomalies.length === 0 ? (
                   <div className="empty-state" style={{ padding: '28px 16px' }}>
                     <CheckCircle2 size={38} color="#16a34a" />
@@ -1060,6 +1206,167 @@ export default function LogbookRankingView() {
                     </table>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Subtab 5: Bien Ban Kiem Tra (GVBM & GVCN) */}
+            {subTab === 'bienban' && (
+              <div className="warnings-wrap">
+                <div
+                  className="rule-box"
+                  style={{
+                    marginBottom: 16,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    <h3 style={{ marginBottom: 4 }}>
+                      Xuất Biên bản Kiểm tra Sổ đầu bài (Cột GVBM &amp; GVCN)
+                    </h3>
+                    <p style={{ margin: 0 }}>
+                      {bienBanTemplate ? (
+                        <>
+                          Đang dùng file mẫu của thầy/cô: <b>{bienBanFileName}</b> ({bienBanTemplate.teachers.length} GV). Khi xuất <b>Tuần {targetBienBanWeek}</b>, các tuần khác trong file vẫn được giữ nguyên!
+                        </>
+                      ) : (
+                        <>
+                          Đang dùng danh sách mặc định <b>70 GV-NV Trường THPT Đa Phước</b> (hoặc tải file Excel Biên bản của các tuần trước lên để ghi nối tiếp vào Tuần tiếp theo).
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      ref={bienBanInputRef}
+                      type="file"
+                      accept=".xlsx,.xls"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        handleBienBanUpload(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => bienBanInputRef.current?.click()}
+                    >
+                      <Upload size={15} />
+                      {bienBanTemplate ? 'Đổi file Biên bản (.xlsx)' : 'Tải file Biên bản cũ lên (.xlsx)'}
+                    </button>
+                    {bienBanTemplate && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => {
+                          setBienBanTemplate(null);
+                          setBienBanFileName('');
+                        }}
+                      >
+                        Dùng mẫu mặc định
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-success btn-sm"
+                      onClick={handleExportBienBan}
+                      disabled={isExportingBienBan}
+                    >
+                      <Download size={15} />
+                      {isExportingBienBan
+                        ? 'Đang xuất...'
+                        : `Xuất Excel Biên bản Tuần ${targetBienBanWeek} (.xlsx)`}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Controls & Preview filters */}
+                <div className="filter-controls" style={{ marginBottom: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>Điền vào cột:</span>
+                    <select
+                      className="filter-select"
+                      value={targetBienBanWeek}
+                      onChange={(e) => setBienBanWeek(e.target.value)}
+                    >
+                      {bienBanWeekChoices.map((w) => (
+                        <option key={w} value={w}>
+                          Tuần {w}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <select
+                    className="filter-select"
+                    value={bienBanFilter}
+                    onChange={(e) => setBienBanFilter(e.target.value)}
+                  >
+                    <option value="ALL">Tất cả giáo viên ({bienBanRows.length})</option>
+                    <option value="NOT_FULL">
+                      GVBM chưa đầy đủ ({bienBanRows.filter((r) => r.gvbmText !== 'Đầy đủ').length})
+                    </option>
+                    <option value="GVCN_UNSIGNED">
+                      GVCN chưa ký ({bienBanRows.filter((r) => r.gvcnText === 'Chưa ký').length})
+                    </option>
+                  </select>
+
+                  <input
+                    type="text"
+                    className="search-input"
+                    placeholder="Tìm tên giáo viên hoặc lớp CN..."
+                    value={bienBanSearch}
+                    onChange={(e) => setBienBanSearch(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="warning-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 55 }}>STT</th>
+                        <th>Họ và tên GV-NV</th>
+                        <th style={{ width: 85 }}>GVCN</th>
+                        <th>Cột GVBM (Tuần {targetBienBanWeek})</th>
+                        <th style={{ width: 120 }}>Cột GVCN (Tuần {targetBienBanWeek})</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredBienBanRows.map((r) => (
+                        <tr key={`${r.stt}-${r.name}`}>
+                          <td>{r.stt}</td>
+                          <td>
+                            <b>{r.name}</b>
+                          </td>
+                          <td>{r.gvcnClass || ''}</td>
+                          <td>
+                            {r.gvbmText === 'Đầy đủ' ? (
+                              <span style={{ color: '#16a34a', fontWeight: 600 }}>Đầy đủ</span>
+                            ) : (
+                              <span className="badge badge-amber" style={{ whiteSpace: 'normal', textAlign: 'left', borderRadius: 8, padding: '4px 9px' }}>
+                                {r.gvbmText}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {!r.gvcnText ? (
+                              ''
+                            ) : r.gvcnText === 'Đầy đủ' ? (
+                              <span style={{ color: '#16a34a', fontWeight: 600 }}>Đầy đủ</span>
+                            ) : (
+                              <span className="badge badge-red">{r.gvcnText}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </section>
