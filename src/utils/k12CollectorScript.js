@@ -338,7 +338,8 @@ export function getK12CollectorCode() {
   // Step 2: Inspect week options & form params from detail redraw
   let detailFormParams = null;
   let weekOptions = [];
-  let defaultWeek = '';
+  let serverSelectedWeek = '';
+  let liveSelectedWeek = '';
 
   const readWeekOptionsFromDoc = (doc, isLiveDoc = false) => {
     const wSel = findWeekSelect(doc);
@@ -347,21 +348,31 @@ export function getK12CollectorCode() {
     Array.from(wSel.options).forEach((opt) => {
       if (opt.value && /Tuần\\s*\\d+/i.test(opt.textContent || '')) {
         weekOptions.push({ value: opt.value, label: clean(opt.textContent) });
-        if (opt.selected) defaultWeek = opt.value;
+        if (opt.selected) serverSelectedWeek = opt.value;
       }
     });
     if (isLiveDoc && wSel.value && weekOptions.some((w) => w.value === wSel.value)) {
-      defaultWeek = wSel.value;
+      liveSelectedWeek = wSel.value;
     }
     return weekOptions.length > 0;
   };
 
-  // Check live select2 label on page (e.g. "Tuần 12 (Từ ngày ...)")
+  // Check visible select2 label on live page (e.g. "Tuần 12 (Từ ngày ...)")
   let liveWeekHintNum = null;
   document.querySelectorAll('.select2-selection__rendered').forEach((el) => {
-    const m = clean(el.textContent).match(/Tuần\\s*(\\d+)/i);
-    if (m) liveWeekHintNum = m[1];
+    const txt = clean(el.getAttribute('title') || el.textContent);
+    const m = txt.match(/Tuần\\s*(\\d+)/i);
+    if (m && el.offsetParent !== null) {
+      liveWeekHintNum = m[1];
+    }
   });
+  if (!liveWeekHintNum) {
+    document.querySelectorAll('.select2-selection__rendered').forEach((el) => {
+      const txt = clean(el.getAttribute('title') || el.textContent);
+      const m = txt.match(/Tuần\\s*(\\d+)/i);
+      if (m) liveWeekHintNum = m[1];
+    });
+  }
 
   try {
     readWeekOptionsFromDoc(document, true);
@@ -410,14 +421,20 @@ export function getK12CollectorCode() {
   if (weekOptions.length === 0) {
     for (let w = 1; w <= 35; w++) weekOptions.push({ value: String(w), label: 'Tuần ' + w });
   }
-  if (!defaultWeek && liveWeekHintNum) {
+
+  let defaultWeek = '';
+  // Priority 1: Live visible week on the user's screen
+  if (liveWeekHintNum) {
     const matchedLive = weekOptions.find(
       (w) => w.value === liveWeekHintNum || new RegExp('^Tuần\\\\s*' + liveWeekHintNum + '\\\\b', 'i').test(w.label)
     );
     if (matchedLive) defaultWeek = matchedLive.value;
   }
+  if (!defaultWeek && liveSelectedWeek) {
+    defaultWeek = liveSelectedWeek;
+  }
+  // Priority 2: Match current date against "(Từ ngày DD/MM/YYYY đến ngày DD/MM/YYYY)"
   if (!defaultWeek) {
-    // Match current date against "(Từ ngày DD/MM/YYYY đến ngày DD/MM/YYYY)"
     const now = new Date();
     const parseVnDate = (s) => {
       const [d, m, y] = s.split('/').map(Number);
@@ -431,7 +448,11 @@ export function getK12CollectorCode() {
       end.setHours(23, 59, 59, 999);
       return now >= start && now <= end;
     });
-    defaultWeek = byDate ? byDate.value : weekOptions[0].value;
+    if (byDate) defaultWeek = byDate.value;
+  }
+  // Priority 3: Server selected fallback or first week
+  if (!defaultWeek) {
+    defaultWeek = serverSelectedWeek || weekOptions[0].value;
   }
 
   weekOptions.forEach((w) => {
