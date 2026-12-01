@@ -331,8 +331,30 @@ export function analyzeLogbookData({
     rankingsByGrade[gradeKey] = list;
   }
 
+  // Infer dateRange from entries' dayLabel ("Thứ hai (23/11/2026)") if not provided
+  let dateRange = logbookPayload?.dateRange || '';
+  if (!dateRange) {
+    const foundDates = [];
+    for (const cls of classes) {
+      for (const e of cls.entries || []) {
+        const m = cleanText(e.dayLabel).match(/\d{2}\/\d{2}\/\d{4}/);
+        if (m && !foundDates.includes(m[0])) foundDates.push(m[0]);
+      }
+      if (foundDates.length >= 2) break;
+    }
+    if (foundDates.length >= 2) {
+      dateRange = `${foundDates[0]} – ${foundDates[foundDates.length - 1]}`;
+    } else if (foundDates.length === 1) {
+      dateRange = foundDates[0];
+    }
+  }
+
   return {
+    schoolYear: logbookPayload?.schoolYear || '',
+    semester: logbookPayload?.semester || '',
+    week: logbookPayload?.week || '',
     weekLabel: logbookPayload?.weekLabel || '',
+    dateRange,
     exportedAt: logbookPayload?.exportedAt || '',
     classResults,
     rankingsByGrade,

@@ -442,10 +442,29 @@ export function getK12CollectorCode() {
     weekSelectEl.appendChild(o);
   });
 
+  const detectHeaderSelectText = (pattern) => {
+    let found = '';
+    document.querySelectorAll('.select2-selection__rendered, select option:checked').forEach((el) => {
+      const txt = clean(el.textContent);
+      if (!found && pattern.test(txt)) found = txt;
+    });
+    if (!found) {
+      document.querySelectorAll('select').forEach((sel) => {
+        const opt = sel.options[sel.selectedIndex];
+        const txt = clean(opt?.textContent || '');
+        if (!found && pattern.test(txt)) found = txt;
+      });
+    }
+    return found;
+  };
+  const schoolYear = detectHeaderSelectText(/Năm\\s*học/i) || '';
+  const semester = detectHeaderSelectText(/Học\\s*k[ìi]/i) || '';
+  const contextText = [schoolYear, semester].filter(Boolean).join(' · ');
+
   if (classList.length === 1 && !location.pathname.includes('/Classroom/list')) {
     statusEl.innerHTML = 'Đang ở trang chi tiết 1 lớp (nên chỉ quét được <b>1 lớp</b>). Để quét cả <b>37 lớp</b>, hãy quay ra trang danh sách <b>Ký chốt sổ đầu bài</b> rồi bấm lại công cụ này.';
   } else {
-    statusEl.innerHTML = \`Đã tìm thấy <b>\${classList.length} lớp</b>. Chọn tuần rồi bấm nút bên dưới để quét dữ liệu chi tiết từng tiết.\`;
+    statusEl.innerHTML = \`Đã tìm thấy <b>\${classList.length} lớp</b>\${contextText ? ' (' + contextText + ')' : ''}. Chọn tuần rồi bấm nút bên dưới để quét dữ liệu chi tiết từng tiết.\`;
   }
   controlsEl.style.display = 'block';
 
@@ -579,6 +598,7 @@ export function getK12CollectorCode() {
       summaryTotalPeriods: fallbackClass.summaryTotalPeriods,
       summarySigned: fallbackClass.summarySigned,
       summaryScore: fallbackClass.summaryScore,
+      dayHeaders: headers.slice(startCol).filter(Boolean),
       entries,
     };
   }
@@ -697,13 +717,30 @@ export function getK12CollectorCode() {
 
     await Promise.all([worker(), worker(), worker(), worker()]);
 
+    const validClasses = results.filter(Boolean);
+    let dateRange = '';
+    for (const c of validClasses) {
+      if (c.dayHeaders && c.dayHeaders.length > 0) {
+        const dates = c.dayHeaders
+          .map((h) => (h.match(/\\d{2}\\/\\d{2}\\/\\d{4}/) || [])[0])
+          .filter(Boolean);
+        if (dates.length >= 2) {
+          dateRange = \`\${dates[0]} – \${dates[dates.length - 1]}\`;
+          break;
+        }
+      }
+    }
+
     const payload = {
       source: 'k12online-collector-v1',
       schoolCode,
+      schoolYear,
+      semester,
       week: selectedWeek,
       weekLabel: selectedWeekLabel,
+      dateRange,
       exportedAt: new Date().toISOString(),
-      classes: results.filter(Boolean),
+      classes: validClasses,
     };
 
     finalJsonText = JSON.stringify(payload, null, 2);

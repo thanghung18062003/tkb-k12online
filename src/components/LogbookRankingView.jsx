@@ -155,15 +155,37 @@ export default function LogbookRankingView() {
     setErrorMsg('');
   };
 
+  const formatVnTime = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   const handleExportExcel = () => {
     if (!analysis) return;
     const wb = XLSX.utils.book_new();
+    const metaLine = [
+      analysis.schoolYear,
+      analysis.semester,
+      analysis.weekLabel || (analysis.week ? `Tuần ${analysis.week}` : ''),
+      analysis.dateRange ? `(${analysis.dateRange})` : '',
+      analysis.exportedAt ? `Quét lúc: ${formatVnTime(analysis.exportedAt)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
 
     for (const gradeKey of ['10', '11', '12']) {
       const rows = analysis.rankingsByGrade[gradeKey] || [];
       const aoa = [
         [`BẢNG XẾP HẠNG SỔ ĐẦU BÀI - KHỐI ${gradeKey}`],
-        [analysis.weekLabel || ''],
+        [metaLine],
         [
           'Hạng',
           'Lớp',
@@ -552,6 +574,39 @@ export default function LogbookRankingView() {
         </div>
       ) : (
         <>
+          {/* Clear Time / School Year / Semester / Week Banner */}
+          <div className="card" style={{ padding: '12px 18px', marginBottom: 14, background: '#eff6ff', borderColor: '#bfdbfe' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 14, fontSize: '0.88rem', color: '#1e3a8a' }}>
+              <span>
+                <b>Năm học:</b> {analysis.schoolYear || 'Chưa rõ'}
+              </span>
+              <span>·</span>
+              <span>
+                <b>Học kì:</b> {analysis.semester || 'Chưa rõ'}
+              </span>
+              <span>·</span>
+              <span>
+                <b>Tuần:</b> {analysis.weekLabel || (analysis.week ? `Tuần ${analysis.week}` : 'Chưa rõ')}
+              </span>
+              {analysis.dateRange && (
+                <>
+                  <span>·</span>
+                  <span>
+                    <b>Ngày học:</b> {analysis.dateRange}
+                  </span>
+                </>
+              )}
+              {analysis.exportedAt && (
+                <>
+                  <span>·</span>
+                  <span>
+                    <b>Thời gian quét:</b> {formatVnTime(analysis.exportedAt)}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
           {/* KPIs */}
           <div className="kpi-grid">
             <div className="kpi-card">

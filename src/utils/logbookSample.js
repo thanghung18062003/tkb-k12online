@@ -5,8 +5,11 @@
 export function createSampleLogbookPayload() {
   return {
     source: 'k12online-sample',
+    schoolYear: 'Năm học 2026-2027',
+    semester: 'Học kì I',
     week: '12',
     weekLabel: 'Tuần 12 (Từ ngày 23/11/2026 đến ngày 29/11/2026)',
+    dateRange: '23/11/2026 – 29/11/2026',
     exportedAt: '2026-12-01T14:00:00.000Z',
     classes: [
       {
