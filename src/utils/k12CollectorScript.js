@@ -326,7 +326,7 @@ export function getK12CollectorCode() {
   let weekOptions = [];
   let defaultWeek = '';
 
-  const readWeekOptionsFromDoc = (doc) => {
+  const readWeekOptionsFromDoc = (doc, isLiveDoc = false) => {
     const wSel = findWeekSelect(doc);
     if (!wSel) return false;
     weekOptions = [];
@@ -336,15 +336,25 @@ export function getK12CollectorCode() {
         if (opt.selected) defaultWeek = opt.value;
       }
     });
+    if (isLiveDoc && wSel.value && weekOptions.some((w) => w.value === wSel.value)) {
+      defaultWeek = wSel.value;
+    }
     return weekOptions.length > 0;
   };
 
+  // Check live select2 label on page (e.g. "Tuần 12 (Từ ngày ...)")
+  let liveWeekHintNum = null;
+  document.querySelectorAll('.select2-selection__rendered').forEach((el) => {
+    const m = clean(el.textContent).match(/Tuần\\s*(\\d+)/i);
+    if (m) liveWeekHintNum = m[1];
+  });
+
   try {
-    readWeekOptionsFromDoc(document);
+    readWeekOptionsFromDoc(document, true);
 
     const firstHtml = await (await fetch(classList[0].detailUrl, { credentials: 'include' })).text();
     const firstDoc = new DOMParser().parseFromString(firstHtml, 'text/html');
-    if (weekOptions.length === 0) readWeekOptionsFromDoc(firstDoc);
+    if (weekOptions.length === 0) readWeekOptionsFromDoc(firstDoc, false);
 
     const fInfo = findListFormParams(firstDoc);
     if (fInfo) detailFormParams = fInfo.map;
@@ -376,7 +386,7 @@ export function getK12CollectorCode() {
       };
       const redrawHtml = await postRedraw('Software.School.ClassLogbook.Admin.Classroom.detail', fallbackParams);
       const rDoc = new DOMParser().parseFromString(redrawHtml, 'text/html');
-      if (weekOptions.length === 0) readWeekOptionsFromDoc(rDoc);
+      if (weekOptions.length === 0) readWeekOptionsFromDoc(rDoc, false);
       if (!detailFormParams) detailFormParams = fallbackParams;
     }
   } catch (e) {
@@ -386,7 +396,29 @@ export function getK12CollectorCode() {
   if (weekOptions.length === 0) {
     for (let w = 1; w <= 35; w++) weekOptions.push({ value: String(w), label: 'Tuần ' + w });
   }
-  if (!defaultWeek) defaultWeek = weekOptions[weekOptions.length - 1].value;
+  if (!defaultWeek && liveWeekHintNum) {
+    const matchedLive = weekOptions.find(
+      (w) => w.value === liveWeekHintNum || new RegExp('^Tuần\\\\s*' + liveWeekHintNum + '\\\\b', 'i').test(w.label)
+    );
+    if (matchedLive) defaultWeek = matchedLive.value;
+  }
+  if (!defaultWeek) {
+    // Match current date against "(Từ ngày DD/MM/YYYY đến ngày DD/MM/YYYY)"
+    const now = new Date();
+    const parseVnDate = (s) => {
+      const [d, m, y] = s.split('/').map(Number);
+      return new Date(y, m - 1, d);
+    };
+    const byDate = weekOptions.find((w) => {
+      const m = w.label.match(/(\\d{2}\\/\\d{2}\\/\\d{4}).*?(\\d{2}\\/\\d{2}\\/\\d{4})/);
+      if (!m) return false;
+      const start = parseVnDate(m[1]);
+      const end = parseVnDate(m[2]);
+      end.setHours(23, 59, 59, 999);
+      return now >= start && now <= end;
+    });
+    defaultWeek = byDate ? byDate.value : weekOptions[0].value;
+  }
 
   weekOptions.forEach((w) => {
     const o = document.createElement('option');
@@ -590,12 +622,15 @@ export function getK12CollectorCode() {
       while (queue.length > 0) {
         const { cls, idx } = queue.shift();
         try {
+          const lastUrlObj = new URL(cls.detailUrl, location.origin);
+          lastUrlObj.searchParams.set('week', selectedWeek);
+          lastUrlObj.searchParams.set('site', siteId);
           const reqParams = {
             ...baseParams,
             'filters[classroomId]': cls.classroomId,
             itemId: cls.classroomId,
             week: selectedWeek,
-            _lastUrl: cls.detailUrl + (cls.detailUrl.includes('?') ? '&' : '?') + 'week=' + encodeURIComponent(selectedWeek) + '&site=' + encodeURIComponent(siteId),
+            _lastUrl: lastUrlObj.href,
           };
           const html = await postRedraw('Software.School.ClassLogbook.Admin.Classroom.detail', reqParams);
           const parsed = parseDetailHtml(html, cls);
