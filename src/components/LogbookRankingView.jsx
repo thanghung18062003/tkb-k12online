@@ -73,7 +73,7 @@ export default function LogbookRankingView() {
   const [subTab, setSubTab] = useState('rankings'); // 'rankings' | 'anomalies' | 'unsigned' | 'detail' | 'bienban'
   const [unsignedFilterClass, setUnsignedFilterClass] = useState('ALL');
   const [unsignedSearch, setUnsignedSearch] = useState('');
-  const [onlyWithContent, setOnlyWithContent] = useState(true);
+  const [onlyWithContent, setOnlyWithContent] = useState(false);
   const [selectedDetailClass, setSelectedDetailClass] = useState('');
 
   // Bien ban state
@@ -316,10 +316,8 @@ export default function LogbookRankingView() {
           'Tổng số tiết',
           'Số tiết GVBM đã ký',
           'Tiết có điểm nhưng chưa ký',
-          'Tổng điểm hợp lệ',
+          'Tổng điểm đã ký',
           'Điểm trung bình',
-          'Điểm K12 gốc báo cáo',
-          'Chênh lệch K12',
           'GVCN ký chốt tuần',
           'Ghi chú bất thường',
         ],
@@ -331,8 +329,6 @@ export default function LogbookRankingView() {
           r.unsignedWithScoreCount,
           r.validScoreSum,
           r.avgScoreRounded,
-          r.k12TotalScore ?? '',
-          r.k12Diff ?? '',
           r.gvcnStatus,
           r.anomalyCount > 0 ? `${r.anomalyCount} tiết lỗi` : '',
         ]),
@@ -346,8 +342,6 @@ export default function LogbookRankingView() {
         { wch: 24 },
         { wch: 18 },
         { wch: 16 },
-        { wch: 18 },
-        { wch: 15 },
         { wch: 18 },
         { wch: 18 },
       ];
@@ -770,6 +764,10 @@ export default function LogbookRankingView() {
                 <Download size={15} />
                 Xuất Excel Xếp hạng
               </button>
+              <button type="button" className="btn btn-primary btn-sm" style={{ justifyContent: 'center' }} onClick={() => setSubTab('bienban')}>
+                <ClipboardList size={15} />
+                Báo cáo Sổ đầu bài (GVBM/GVCN)
+              </button>
               <button type="button" className="btn btn-outline btn-sm" style={{ justifyContent: 'center' }} onClick={handleExportWrongScores}>
                 <FileSpreadsheet size={15} />
                 Xuất Excel GV sai điểm
@@ -794,7 +792,7 @@ export default function LogbookRankingView() {
                   onClick={() => setSubTab('bienban')}
                 >
                   <ClipboardList size={16} />
-                  Biên bản kiểm tra (GVBM &amp; GVCN)
+                  Xuất Báo cáo Sổ đầu bài (GVBM &amp; GVCN)
                   <span className="tab-count">{bienBanRows.length}</span>
                 </button>
                 <button
@@ -813,7 +811,9 @@ export default function LogbookRankingView() {
                 >
                   <FileWarning size={16} />
                   Tiết CHƯA KÝ
-                  <span className="tab-count">{analysis.unsignedWithContent.length}</span>
+                  <span className="tab-count">
+                    {analysis.unsignedWithContent.length + analysis.unsignedEmpty.length}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -844,11 +844,8 @@ export default function LogbookRankingView() {
                               <th>Tổng tiết</th>
                               <th>Đã ký</th>
                               <th>Có điểm chưa ký (đã loại)</th>
-                              <th>Tổng điểm hợp lệ</th>
+                              <th>Tổng điểm đã ký</th>
                               <th>Điểm TB</th>
-                              <th title="Tổng điểm do K12Online báo cáo trong tuần (nếu có). Số + là điểm K12 cộng thừa từ tiết chưa ký hoặc nhập lố.">
-                                Tổng điểm K12 gốc
-                              </th>
                               <th>GVCN chốt tuần</th>
                               <th>Tình trạng</th>
                             </tr>
@@ -887,35 +884,13 @@ export default function LogbookRankingView() {
                                     '0'
                                   )}
                                 </td>
-                                <td>{r.validScoreSum}</td>
+                                <td>
+                                  <b>{r.validScoreSum}</b>
+                                </td>
                                 <td>
                                   <b style={{ fontSize: '0.96rem', color: '#1d4ed8' }}>
                                     {r.avgScoreRounded.toFixed(2)}
                                   </b>
-                                </td>
-                                <td>
-                                  {r.k12TotalScore !== null ? (
-                                    <span>
-                                      {r.k12TotalScore}
-                                      {r.k12Diff === 0 ? (
-                                        <span style={{ fontSize: '0.75rem', color: '#16a34a', marginLeft: 5 }}>
-                                          (Khớp)
-                                        </span>
-                                      ) : (
-                                        <span
-                                          style={{
-                                            fontSize: '0.75rem',
-                                            color: r.k12Diff > 0 ? '#d97706' : '#dc2626',
-                                            marginLeft: 5,
-                                          }}
-                                        >
-                                          ({r.k12Diff > 0 ? `+${r.k12Diff}đ K12 cộng thừa` : `lệch ${r.k12Diff}`})
-                                        </span>
-                                      )}
-                                    </span>
-                                  ) : (
-                                    '—'
-                                  )}
                                 </td>
                                 <td>{r.gvcnStatus}</td>
                                 <td>
