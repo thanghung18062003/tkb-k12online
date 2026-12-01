@@ -3,12 +3,15 @@
  * that runs on hcm.k12online.vn while the user is logged in,
  * scans all classes in "Ký chốt sổ đầu bài", and downloads a clean JSON file
  * for the Logbook Ranking page.
+ *
+ * Uses an isolated Shadow DOM container so K12Online's global CSS/MutationObserver
+ * (e.g. Common.Input.Select.js) never hijacks our UI or causes layout flicker.
  */
 
 export function getK12CollectorCode() {
   return `(async function () {
-  const MODAL_ID = '__k12_logbook_collector__';
-  const old = document.getElementById(MODAL_ID);
+  const HOST_ID = '__k12_logbook_collector_host__';
+  const old = document.getElementById(HOST_ID);
   if (old) old.remove();
 
   if (!location.hostname.includes('k12online.vn')) {
@@ -19,42 +22,121 @@ export function getK12CollectorCode() {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const clean = (s) => String(s || '').replace(/\\u00A0/g, ' ').replace(/\\s+/g, ' ').trim();
 
-  // Build floating UI
-  const overlay = document.createElement('div');
-  overlay.id = MODAL_ID;
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:999999;display:flex;align-items:center;justify-content:center;font-family:Segoe UI,Arial,sans-serif;padding:16px;';
-  overlay.innerHTML = \`
-    <div style="background:#fff;border-radius:14px;max-width:520px;width:100%;padding:22px;box-shadow:0 20px 45px rgba(0,0,0,.3);color:#0f172a;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <h3 style="margin:0;font-size:17px;color:#1e3a8a;">Thu thập Sổ đầu bài toàn trường (K12Online)</h3>
-        <button id="__k12_close" style="border:none;background:#f1f5f9;border-radius:8px;width:30px;height:30px;cursor:pointer;font-size:16px;">×</button>
-      </div>
-      <div id="__k12_status" style="font-size:13.5px;color:#334155;margin-bottom:14px;">Đang đọc danh sách lớp từ K12Online...</div>
-      <div id="__k12_controls" style="display:none;margin-bottom:14px;">
-        <label style="display:block;font-size:13px;font-weight:600;margin-bottom:6px;">Chọn tuần cần lấy số liệu:</label>
-        <select id="__k12_week" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;margin-bottom:12px;"></select>
-        <button id="__k12_start" style="width:100%;padding:10px 14px;border:none;border-radius:9px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">Bắt đầu quét toàn bộ các lớp</button>
-      </div>
-      <div style="background:#e2e8f0;border-radius:999px;height:10px;overflow:hidden;margin-bottom:10px;">
-        <div id="__k12_bar" style="width:0%;height:100%;background:#16a34a;transition:width .2s;"></div>
-      </div>
-      <div id="__k12_log" style="font-size:12px;color:#64748b;max-height:110px;overflow:auto;"></div>
-      <div id="__k12_done_actions" style="display:none;margin-top:14px;display:none;gap:8px;flex-wrap:wrap;">
-        <button id="__k12_redownload" style="flex:1;padding:9px 12px;border:none;border-radius:8px;background:#15803d;color:#fff;font-weight:600;cursor:pointer;">Tải lại file JSON</button>
-        <button id="__k12_copy" style="flex:1;padding:9px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font-weight:600;cursor:pointer;">Copy JSON</button>
+  // Create isolated Shadow DOM UI so K12Online scripts/CSS cannot interfere or cause flicker
+  const host = document.createElement('div');
+  host.id = HOST_ID;
+  host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;margin:0;padding:0;';
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  shadow.innerHTML = \`
+    <style>
+      :host { all: initial; font-family: "Segoe UI", Arial, sans-serif; }
+      * { box-sizing: border-box; }
+      .backdrop {
+        position: fixed; inset: 0;
+        background: rgba(15, 23, 42, 0.56);
+        display: flex; align-items: center; justify-content: center;
+        padding: 16px;
+      }
+      .card {
+        background: #ffffff;
+        border-radius: 14px;
+        max-width: 520px; width: 100%;
+        padding: 22px;
+        box-shadow: 0 20px 45px rgba(0, 0, 0, 0.32);
+        color: #0f172a;
+      }
+      .head {
+        display: flex; justify-content: space-between; align-items: center;
+        margin-bottom: 10px;
+      }
+      .head h3 { margin: 0; font-size: 17px; color: #1e3a8a; }
+      .close-btn {
+        border: none; background: #f1f5f9; border-radius: 8px;
+        width: 30px; height: 30px; cursor: pointer; font-size: 16px;
+        color: #334155;
+      }
+      .close-btn:hover { background: #e2e8f0; }
+      .status {
+        font-size: 13.5px; color: #334155;
+        margin-bottom: 14px; min-height: 20px; line-height: 1.45;
+      }
+      .controls { display: none; margin-bottom: 14px; }
+      .label {
+        display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px;
+      }
+      .week-select {
+        width: 100%; padding: 8px 10px;
+        border: 1px solid #cbd5e1; border-radius: 8px;
+        font-size: 13.5px; margin-bottom: 12px;
+        background: #fff; color: #0f172a;
+      }
+      .start-btn {
+        width: 100%; padding: 10px 14px;
+        border: none; border-radius: 9px;
+        background: #2563eb; color: #fff;
+        font-weight: 700; font-size: 14px; cursor: pointer;
+      }
+      .start-btn:hover:not(:disabled) { background: #1d4ed8; }
+      .start-btn:disabled { opacity: 0.65; cursor: not-allowed; }
+      .track {
+        background: #e2e8f0; border-radius: 999px;
+        height: 10px; overflow: hidden; margin-bottom: 10px;
+      }
+      .bar {
+        width: 0%; height: 100%; background: #16a34a;
+        transition: width 0.15s linear;
+      }
+      .log {
+        font-size: 12px; color: #475569;
+        height: 110px; overflow-y: auto;
+        background: #f8fafc; border: 1px solid #e2e8f0;
+        border-radius: 8px; padding: 8px 10px;
+      }
+      .log div { margin-bottom: 2px; }
+      .done-actions {
+        display: none; margin-top: 12px; gap: 8px; flex-wrap: wrap;
+      }
+      .btn-green {
+        flex: 1; padding: 9px 12px; border: none; border-radius: 8px;
+        background: #15803d; color: #fff; font-weight: 600; cursor: pointer;
+      }
+      .btn-outline {
+        flex: 1; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+        background: #fff; color: #0f172a; font-weight: 600; cursor: pointer;
+      }
+    </style>
+    <div class="backdrop">
+      <div class="card">
+        <div class="head">
+          <h3>Thu thập Sổ đầu bài toàn trường (K12Online)</h3>
+          <button id="closeBtn" class="close-btn" type="button">×</button>
+        </div>
+        <div id="statusEl" class="status">Đang đọc danh sách lớp từ K12Online...</div>
+        <div id="controlsEl" class="controls">
+          <label class="label" for="weekSel">Chọn tuần cần lấy số liệu:</label>
+          <select id="weekSel" class="week-select"></select>
+          <button id="startBtn" class="start-btn" type="button">Bắt đầu quét toàn bộ các lớp</button>
+        </div>
+        <div class="track"><div id="barEl" class="bar"></div></div>
+        <div id="logEl" class="log"></div>
+        <div id="doneEl" class="done-actions">
+          <button id="redownloadBtn" class="btn-green" type="button">Tải lại file JSON</button>
+          <button id="copyBtn" class="btn-outline" type="button">Copy JSON</button>
+        </div>
       </div>
     </div>
   \`;
-  document.body.appendChild(overlay);
+  document.documentElement.appendChild(host);
 
-  const statusEl = document.getElementById('__k12_status');
-  const controlsEl = document.getElementById('__k12_controls');
-  const weekSelectEl = document.getElementById('__k12_week');
-  const startBtn = document.getElementById('__k12_start');
-  const barEl = document.getElementById('__k12_bar');
-  const logEl = document.getElementById('__k12_log');
-  const doneActionsEl = document.getElementById('__k12_done_actions');
-  document.getElementById('__k12_close').onclick = () => overlay.remove();
+  const statusEl = shadow.getElementById('statusEl');
+  const controlsEl = shadow.getElementById('controlsEl');
+  const weekSelectEl = shadow.getElementById('weekSel');
+  const startBtn = shadow.getElementById('startBtn');
+  const barEl = shadow.getElementById('barEl');
+  const logEl = shadow.getElementById('logEl');
+  const doneActionsEl = shadow.getElementById('doneEl');
+  shadow.getElementById('closeBtn').onclick = () => host.remove();
 
   const log = (msg) => {
     const p = document.createElement('div');
@@ -63,13 +145,21 @@ export function getK12CollectorCode() {
     logEl.scrollTop = logEl.scrollHeight;
   };
 
-  // Detect school prefix & URL params
   const pathParts = location.pathname.split('/').filter(Boolean);
   const schoolCode = pathParts[0] || '79000807';
   const urlParams = new URLSearchParams(location.search);
   const siteId = urlParams.get('site') || '2003502';
   const menuId = urlParams.get('menuId') || '';
   const mParam = urlParams.get('m') || '';
+
+  function findWeekSelect(doc) {
+    const selects = Array.from(doc.querySelectorAll('select'));
+    return (
+      selects.find((sel) =>
+        Array.from(sel.options).some((opt) => /Tuần\\s*\\d+/i.test(opt.textContent || ''))
+      ) || null
+    );
+  }
 
   function extractClassesFromDoc(doc) {
     const found = [];
@@ -136,20 +226,57 @@ export function getK12CollectorCode() {
     const res = await fetch(endpoint, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: body.toString(),
     });
     return await res.text();
   }
 
-  // Step 1: Collect all classes from current page + pagination (itemsPerPage=100 or pageNo=2)
+  // Step 1: Collect all classes (works whether started from /Classroom/list OR /Classroom/detail/...)
   let classList = extractClassesFromDoc(document);
   const seenIds = new Set(classList.map((c) => c.classroomId));
 
   try {
-    const listFormInfo = findListFormParams(document);
+    let listDoc = document;
+    let listFormInfo = location.pathname.includes('/Classroom/list') ? findListFormParams(document) : null;
+    const listPageUrl = \`\${location.origin}/\${schoolCode}/page/Software/School/ClassLogbook/Admin/Classroom/list?menuId=\${encodeURIComponent(menuId)}&m=\${encodeURIComponent(mParam)}&site=\${encodeURIComponent(siteId)}\`;
+
+    if (classList.length === 0) {
+      const listHtml = await (await fetch(listPageUrl, { credentials: 'include' })).text();
+      listDoc = new DOMParser().parseFromString(listHtml, 'text/html');
+      extractClassesFromDoc(listDoc).forEach((c) => {
+        if (!seenIds.has(c.classroomId)) {
+          seenIds.add(c.classroomId);
+          classList.push(c);
+        }
+      });
+      listFormInfo = findListFormParams(listDoc);
+      if (!listFormInfo) {
+        const mSvc = listHtml.match(/Software\\.School\\.ClassLogbook\\.Admin\\.Classroom\\.[a-zA-Z0-9_]+/);
+        const mWc = listHtml.match(/widgetCode['":\\s=]+([a-f0-9]{24})/i);
+        const mWt = listHtml.match(/widgetTemplateId['":\\s=]+([a-f0-9]{24})/i);
+        listFormInfo = {
+          map: {
+            layout: 'Software.School.ClassLogbook.Admin.Classroom.list',
+            page: 'Software.School.ClassLogbook.Admin.Classroom.list',
+            type: 'Classroom',
+            service: mSvc ? mSvc[0] : 'Software.School.ClassLogbook.Admin.Classroom.selectAll',
+            widgetCode: mWc ? mWc[1] : '',
+            widgetTemplateId: mWt ? mWt[1] : '',
+            moduleId: '3',
+            menuid: menuId,
+            m: mParam,
+            phpModuleName: 'Content.Listing',
+          },
+        };
+      }
+    }
+
     if (listFormInfo) {
-      const p1 = { ...listFormInfo.map, itemsPerPage: '100', pageNo: '1', _lastUrl: location.href };
+      const p1 = { ...listFormInfo.map, itemsPerPage: '100', pageNo: '1', _lastUrl: listPageUrl };
       const htmlAll = await postRedraw(p1.page || 'Software.School.ClassLogbook.Admin.Classroom.list', p1);
       const docAll = new DOMParser().parseFromString(htmlAll, 'text/html');
       const more = extractClassesFromDoc(docAll);
@@ -159,10 +286,9 @@ export function getK12CollectorCode() {
           classList.push(c);
         }
       });
-      // If backend caps itemsPerPage at 20, iterate pageNo = 2, 3, ...
       if (more.length === 20 || classList.length === 20) {
         for (let pg = 2; pg <= 5; pg++) {
-          const pNext = { ...listFormInfo.map, pageNo: String(pg), _lastUrl: location.href };
+          const pNext = { ...listFormInfo.map, pageNo: String(pg), _lastUrl: listPageUrl };
           const htmlNext = await postRedraw(pNext.page || 'Software.School.ClassLogbook.Admin.Classroom.list', pNext);
           const docNext = new DOMParser().parseFromString(htmlNext, 'text/html');
           const nextClasses = extractClassesFromDoc(docNext);
@@ -178,27 +304,11 @@ export function getK12CollectorCode() {
         }
       }
     }
-    // Also check explicit pagination links just in case
-    if (classList.length <= 20) {
-      const pageLinks = Array.from(document.querySelectorAll('.pagination a, a[href*="pageNo="]'));
-      for (const a of pageLinks) {
-        const href = a.getAttribute('href') || '';
-        if (!href || href.startsWith('javascript')) continue;
-        const pageHtml = await (await fetch(new URL(href, location.origin).href, { credentials: 'include' })).text();
-        const pDoc = new DOMParser().parseFromString(pageHtml, 'text/html');
-        extractClassesFromDoc(pDoc).forEach((c) => {
-          if (!seenIds.has(c.classroomId)) {
-            seenIds.add(c.classroomId);
-            classList.push(c);
-          }
-        });
-      }
-    }
   } catch (e) {
-    log('Lưu ý khi đọc phân trang: ' + e.message);
+    log('Lưu ý khi đọc danh sách lớp: ' + e.message);
   }
 
-  // If still on a detail page and found 0 classes, offer current class at least
+  // Fallback to current detail class only if list fetch yielded 0
   if (classList.length === 0) {
     const curMatch = location.pathname.match(/\\/Classroom\\/detail\\/([a-f0-9]+)/i);
     if (curMatch) {
@@ -211,28 +321,35 @@ export function getK12CollectorCode() {
     return;
   }
 
-  // Step 2: Inspect first class detail page to read week options & form params
+  // Step 2: Inspect week options & form params from detail redraw
   let detailFormParams = null;
   let weekOptions = [];
   let defaultWeek = '';
 
+  const readWeekOptionsFromDoc = (doc) => {
+    const wSel = findWeekSelect(doc);
+    if (!wSel) return false;
+    weekOptions = [];
+    Array.from(wSel.options).forEach((opt) => {
+      if (opt.value && /Tuần\\s*\\d+/i.test(opt.textContent || '')) {
+        weekOptions.push({ value: opt.value, label: clean(opt.textContent) });
+        if (opt.selected) defaultWeek = opt.value;
+      }
+    });
+    return weekOptions.length > 0;
+  };
+
   try {
+    readWeekOptionsFromDoc(document);
+
     const firstHtml = await (await fetch(classList[0].detailUrl, { credentials: 'include' })).text();
     const firstDoc = new DOMParser().parseFromString(firstHtml, 'text/html');
-    const weekSel = firstDoc.querySelector('select[name="week"], select');
-    if (weekSel) {
-      Array.from(weekSel.options).forEach((opt) => {
-        if (opt.value) {
-          weekOptions.push({ value: opt.value, label: clean(opt.textContent) });
-          if (opt.selected) defaultWeek = opt.value;
-        }
-      });
-    }
+    if (weekOptions.length === 0) readWeekOptionsFromDoc(firstDoc);
+
     const fInfo = findListFormParams(firstDoc);
     if (fInfo) detailFormParams = fInfo.map;
 
-    // Fallback: call redraw once without week override if weekOptions empty
-    if (weekOptions.length === 0) {
+    if (weekOptions.length === 0 || !detailFormParams) {
       const fallbackParams = {
         layout: 'Software.School.ClassLogbook.Admin.Classroom.detail',
         'filters[classroomId]': classList[0].classroomId,
@@ -259,32 +376,11 @@ export function getK12CollectorCode() {
       };
       const redrawHtml = await postRedraw('Software.School.ClassLogbook.Admin.Classroom.detail', fallbackParams);
       const rDoc = new DOMParser().parseFromString(redrawHtml, 'text/html');
-      const rWeek = rDoc.querySelector('select[name="week"], select');
-      if (rWeek) {
-        Array.from(rWeek.options).forEach((opt) => {
-          if (opt.value) {
-            weekOptions.push({ value: opt.value, label: clean(opt.textContent) });
-            if (opt.selected) defaultWeek = opt.value;
-          }
-        });
-      }
+      if (weekOptions.length === 0) readWeekOptionsFromDoc(rDoc);
       if (!detailFormParams) detailFormParams = fallbackParams;
     }
   } catch (e) {
     log('Lỗi khởi tạo thông số tuần: ' + e.message);
-  }
-
-  // Populate week selector from list page if still empty
-  if (weekOptions.length === 0) {
-    const listWeekSel = document.querySelector('select');
-    if (listWeekSel) {
-      Array.from(listWeekSel.options).forEach((opt) => {
-        if (opt.value) {
-          weekOptions.push({ value: opt.value, label: clean(opt.textContent) });
-          if (opt.selected) defaultWeek = opt.value;
-        }
-      });
-    }
   }
 
   if (weekOptions.length === 0) {
@@ -300,22 +396,26 @@ export function getK12CollectorCode() {
     weekSelectEl.appendChild(o);
   });
 
-  statusEl.innerHTML = \`Đã tìm thấy <b>\${classList.length} lớp</b>. Chọn tuần rồi bấm nút bên dưới để quét dữ liệu chi tiết từng tiết.\`;
+  if (classList.length === 1 && !location.pathname.includes('/Classroom/list')) {
+    statusEl.innerHTML = 'Đang ở trang chi tiết 1 lớp (nên chỉ quét được <b>1 lớp</b>). Để quét cả <b>37 lớp</b>, hãy quay ra trang danh sách <b>Ký chốt sổ đầu bài</b> rồi bấm lại công cụ này.';
+  } else {
+    statusEl.innerHTML = \`Đã tìm thấy <b>\${classList.length} lớp</b>. Chọn tuần rồi bấm nút bên dưới để quét dữ liệu chi tiết từng tiết.\`;
+  }
   controlsEl.style.display = 'block';
 
   function parseCardsFromCell(td) {
-    // Get raw lines preserving block structure
-    const rawHtml = td.innerHTML || '';
-    const tmp = document.createElement('div');
-    tmp.innerHTML = rawHtml.replace(/<\\/(div|p|li|tr|br|span|b|strong|a)>/gi, '\\n');
-    const lines = (tmp.textContent || '')
+    const clone = td.cloneNode(true);
+    clone.querySelectorAll('br').forEach((br) => br.replaceWith('\\n'));
+    clone.querySelectorAll('div, p, li, tr, span, b, strong, a').forEach((el) => {
+      el.appendChild(document.createTextNode('\\n'));
+    });
+    const lines = (clone.textContent || '')
       .split(/\\n+/)
       .map((l) => clean(l))
       .filter(Boolean);
 
     if (lines.length === 0) return [];
 
-    // Split into cards whenever we see "Môn học:" (keep optional status badge right before it)
     const cards = [];
     let current = null;
     const isStatusBadge = (txt) => /GVBM\\s*(đã|chưa)\\s*ký|Chưa\\s*ký|Đã\\s*ký/i.test(txt);
@@ -341,7 +441,6 @@ export function getK12CollectorCode() {
       const joined = card.lines.join('\\n');
       const pick = (label) => {
         const re = new RegExp(label + '\\\\s*:?\\\\s*([^\\\\n]*)', 'i');
-        // Check same line first; if empty after colon, take next line
         for (let idx = 0; idx < card.lines.length; idx++) {
           const m = card.lines[idx].match(new RegExp('^' + label + '\\\\s*:\\\\s*(.*)$', 'i'));
           if (m) {
@@ -391,7 +490,6 @@ export function getK12CollectorCode() {
     if (!table) return { className, entries: [] };
 
     const headers = Array.from(table.querySelectorAll('thead th')).map((th) => clean(th.textContent));
-    // Day columns start after "Buổi" & "Tiết"
     const dayColStart = headers.findIndex((h) => /^Thứ\\s/i.test(h));
     const startCol = dayColStart >= 0 ? dayColStart : 2;
 
@@ -405,7 +503,7 @@ export function getK12CollectorCode() {
 
       let offset = 0;
       const firstText = clean(cells[0]?.textContent);
-      if (/^(Buổi\s*)?(Sáng|Chiều)$/i.test(firstText)) {
+      if (/^(Buổi\\s*)?(Sáng|Chiều)$/i.test(firstText)) {
         currentSession = firstText;
         offset = 1;
       }
@@ -448,7 +546,7 @@ export function getK12CollectorCode() {
     const a = document.createElement('a');
     a.href = url;
     a.download = finalFileName;
-    document.body.appendChild(a);
+    host.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
@@ -457,6 +555,7 @@ export function getK12CollectorCode() {
   startBtn.onclick = async () => {
     startBtn.disabled = true;
     startBtn.textContent = 'Đang quét...';
+    logEl.textContent = '';
     const selectedWeek = weekSelectEl.value;
     const selectedWeekLabel = weekSelectEl.options[weekSelectEl.selectedIndex]?.textContent || ('Tuần ' + selectedWeek);
     const results = new Array(classList.length);
@@ -533,8 +632,8 @@ export function getK12CollectorCode() {
     startBtn.textContent = 'Quét lại';
     startBtn.disabled = false;
     doneActionsEl.style.display = 'flex';
-    document.getElementById('__k12_redownload').onclick = downloadJson;
-    document.getElementById('__k12_copy').onclick = async () => {
+    shadow.getElementById('redownloadBtn').onclick = downloadJson;
+    shadow.getElementById('copyBtn').onclick = async () => {
       await navigator.clipboard.writeText(finalJsonText);
       alert('Đã copy dữ liệu JSON vào bộ nhớ tạm!');
     };
@@ -547,7 +646,6 @@ export function getK12CollectorCode() {
  */
 export function getK12BookmarkletHref() {
   const code = getK12CollectorCode();
-  // Strip single-line comments safely and collapse whitespace
   const compact = code
     .replace(/^\s*\/\/.*$/gm, '')
     .replace(/\s+/g, ' ')
