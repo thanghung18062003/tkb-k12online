@@ -10,6 +10,63 @@ export function detectGradeFromClass(className) {
   return 'Khác';
 }
 
+export function extractDateKey(dayLabel) {
+  const text = cleanText(dayLabel);
+  const full = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (full) {
+    return `${full[1].padStart(2, '0')}/${full[2].padStart(2, '0')}/${full[3]}`;
+  }
+  const short = text.match(/(\d{1,2})\/(\d{1,2})/);
+  if (short) {
+    return `${short[1].padStart(2, '0')}/${short[2].padStart(2, '0')}`;
+  }
+  return text;
+}
+
+export function isDateExcluded(dayLabel, excludedDates = []) {
+  if (!excludedDates || excludedDates.length === 0) return false;
+  const key = extractDateKey(dayLabel);
+  const shortKey = key.slice(0, 5);
+  return excludedDates.some((ex) => {
+    const exNorm = extractDateKey(ex);
+    return exNorm === key || (shortKey.length === 5 && exNorm.slice(0, 5) === shortKey);
+  });
+}
+
+export function extractAvailableDays(logbookPayload) {
+  const map = new Map();
+  const addLabel = (raw) => {
+    const label = cleanText(raw);
+    if (!label) return;
+    const key = extractDateKey(label);
+    if (!key || map.has(key)) return;
+    const shortMatch = key.match(/^(\d{2}\/\d{2})/);
+    map.set(key, {
+      key,
+      label,
+      shortDate: shortMatch ? shortMatch[1] : label,
+    });
+  };
+
+  for (const cls of logbookPayload?.classes || []) {
+    for (const h of cls.dayHeaders || []) addLabel(h);
+    for (const e of cls.entries || []) addLabel(e.dayLabel);
+  }
+
+  const dayOrder = (lbl) => {
+    const l = lbl.toLowerCase();
+    if (l.includes('thứ hai') || l.includes('thứ 2')) return 2;
+    if (l.includes('thứ ba') || l.includes('thứ 3')) return 3;
+    if (l.includes('thứ tư') || l.includes('thứ 4')) return 4;
+    if (l.includes('thứ năm') || l.includes('thứ 5')) return 5;
+    if (l.includes('thứ sáu') || l.includes('thứ 6')) return 6;
+    if (l.includes('thứ bảy') || l.includes('thứ 7')) return 7;
+    return 99;
+  };
+
+  return Array.from(map.values()).sort((a, b) => dayOrder(a.label) - dayOrder(b.label));
+}
+
 /**
  * Parses the optional Excel/CSV "THỐNG KÊ TÌNH HÌNH CỦA LỚP THEO TUẦN".
  */
@@ -115,6 +172,7 @@ export function analyzeLogbookData({
   autoCapOverMax = false,
   tieBreakBySignedCount = true,
   scoreOverrides = {}, // periodId -> number | null
+  excludedDates = [], // e.g. ['24/11/2026']
 }) {
   const classes = logbookPayload?.classes || [];
   const classResults = [];
@@ -129,6 +187,8 @@ export function analyzeLogbookData({
     const entries = cls.entries || [];
     const summaryInfo = classSummaryMap?.[normalizedName] || null;
 
+    let activePeriodCount = 0;
+    let excludedPeriodCount = 0;
     let signedCount = 0;
     let validScoreSum = 0;
     let rawSignedScoreSum = 0;
@@ -137,9 +197,17 @@ export function analyzeLogbookData({
     let unsignedCommentOnlyCount = 0;
     let unsignedEmptyCount = 0;
     let anomalyCount = 0;
+    const annotatedEntries = [];
 
     for (let idx = 0; idx < entries.length; idx++) {
       const entry = entries[idx];
+      const isHoliday = isDateExcluded(entry.dayLabel, excludedDates);
+      annotatedEntries.push({ ...entry, isHoliday });
+      if (isHoliday) {
+        excludedPeriodCount++;
+        continue;
+      }
+      activePeriodCount++;
       const entryId = entry.id || `${normalizedName}::${entry.dayLabel}::${entry.session}::${entry.period}::${idx}`;
       const hasOverride = Object.prototype.hasOwnProperty.call(scoreOverrides, entryId);
       const rawScore = entry.score !== null && entry.score !== undefined && entry.score !== ''
@@ -264,7 +332,7 @@ export function analyzeLogbookData({
       }
     }
 
-    const totalPeriods = entries.length || cls.summaryTotalPeriods || summaryInfo?.totalPeriods || 0;
+    const totalPeriods = entries.length > 0 ? activePeriodCount : (cls.summaryTotalPeriods || summaryInfo?.totalPeriods || 0);
     const avgScore = signedCount > 0 ? validScoreSum / signedCount : 0;
     const avgScoreRounded = Math.round(avgScore * 100) / 100;
     const signedRate = totalPeriods > 0 ? Math.round((signedCount / totalPeriods) * 1000) / 10 : 0;
@@ -281,6 +349,7 @@ export function analyzeLogbookData({
       normalizedName,
       grade,
       totalPeriods,
+      excludedPeriodCount,
       signedCount,
       unsignedWithScoreCount,
       unsignedWithScoreSum,
@@ -302,7 +371,7 @@ export function analyzeLogbookData({
       gvcnStatus:
         summaryInfo?.gvcnStatus ||
         (cls.gvcnSigned ? 'GVCN đã ký' : cls.gvcnStatus || '--'),
-      entries,
+      entries: annotatedEntries,
     });
   }
 
@@ -362,6 +431,7 @@ export function analyzeLogbookData({
     weekLabel: logbookPayload?.weekLabel || '',
     dateRange,
     exportedAt: logbookPayload?.exportedAt || '',
+    excludedDates,
     classResults,
     rankingsByGrade,
     allAnomalies,

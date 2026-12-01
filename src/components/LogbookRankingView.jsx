@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeLogbookData,
+  extractAvailableDays,
   parseClassSummaryExcel,
   parseTeacherSummaryExcel,
 } from '../utils/logbookAnalyzer.js';
@@ -68,6 +69,7 @@ export default function LogbookRankingView() {
   const [autoCapOverMax, setAutoCapOverMax] = useState(false);
   const [tieBreakBySignedCount, setTieBreakBySignedCount] = useState(true);
   const [scoreOverrides, setScoreOverrides] = useState({});
+  const [excludedDates, setExcludedDates] = useState([]);
 
   // View tabs
   const [subTab, setSubTab] = useState('rankings'); // 'rankings' | 'anomalies' | 'unsigned' | 'detail' | 'bienban'
@@ -96,6 +98,11 @@ export default function LogbookRankingView() {
     }
   }, []);
 
+  const availableDays = useMemo(() => {
+    if (!logbookPayload) return [];
+    return extractAvailableDays(logbookPayload);
+  }, [logbookPayload]);
+
   const analysis = useMemo(() => {
     if (!logbookPayload) return null;
     return analyzeLogbookData({
@@ -105,6 +112,7 @@ export default function LogbookRankingView() {
       autoCapOverMax,
       tieBreakBySignedCount,
       scoreOverrides,
+      excludedDates,
     });
   }, [
     logbookPayload,
@@ -113,6 +121,7 @@ export default function LogbookRankingView() {
     autoCapOverMax,
     tieBreakBySignedCount,
     scoreOverrides,
+    excludedDates,
   ]);
 
   const activeDetailClass = useMemo(() => {
@@ -147,8 +156,9 @@ export default function LogbookRankingView() {
       teachers,
       logbookPayload,
       classSummaryMap,
+      excludedDates,
     });
-  }, [logbookPayload, bienBanTemplate, classSummaryMap]);
+  }, [logbookPayload, bienBanTemplate, classSummaryMap, excludedDates]);
 
   const filteredBienBanRows = useMemo(() => {
     return bienBanRows.filter((r) => {
@@ -226,6 +236,7 @@ export default function LogbookRankingView() {
       setLogbookPayload(parsed);
       setLogbookFileName(label);
       setScoreOverrides({});
+      setExcludedDates([]);
       setSelectedDetailClass(parsed.classes[0]?.className?.toUpperCase() || '');
     } catch (err) {
       setErrorMsg(`Lỗi đọc dữ liệu Sổ đầu bài: ${err.message}`);
@@ -275,6 +286,7 @@ export default function LogbookRankingView() {
     setLogbookPayload(sample);
     setLogbookFileName('SoDauBai_Tuan_12_Mau_THPT_DaPhuoc.json (Dữ liệu mẫu)');
     setScoreOverrides({});
+    setExcludedDates([]);
     setSelectedDetailClass('12A6');
     setErrorMsg('');
   };
@@ -300,6 +312,7 @@ export default function LogbookRankingView() {
       analysis.semester,
       analysis.weekLabel || (analysis.week ? `Tuần ${analysis.week}` : ''),
       analysis.dateRange ? `(${analysis.dateRange})` : '',
+      excludedDates.length > 0 ? `Đã bỏ ngày nghỉ: ${excludedDates.join(', ')}` : '',
       analysis.exportedAt ? `Quét lúc: ${formatVnTime(analysis.exportedAt)}` : '',
     ]
       .filter(Boolean)
@@ -723,6 +736,67 @@ export default function LogbookRankingView() {
                 </>
               )}
             </div>
+
+            {availableDays.length > 0 && (
+              <div
+                style={{
+                  marginTop: 10,
+                  paddingTop: 10,
+                  borderTop: '1px dashed #bfdbfe',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: '0.83rem', fontWeight: 700, color: '#1e3a8a' }}>
+                  Chọn ngày nghỉ (không tính điểm &amp; không tính ký):
+                </span>
+                {availableDays.map((d) => {
+                  const checked = excludedDates.includes(d.key);
+                  return (
+                    <label
+                      key={d.key}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        background: checked ? '#fef2f2' : '#ffffff',
+                        color: checked ? '#991b1b' : '#334155',
+                        border: `1px solid ${checked ? '#fca5a5' : '#cbd5e1'}`,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setExcludedDates((prev) =>
+                            prev.includes(d.key)
+                              ? prev.filter((x) => x !== d.key)
+                              : [...prev, d.key]
+                          )
+                        }
+                      />
+                      <span>{d.label}</span>
+                    </label>
+                  );
+                })}
+                {excludedDates.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setExcludedDates([])}
+                  >
+                    Bỏ chọn hết
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* KPIs */}
@@ -1147,12 +1221,22 @@ export default function LogbookRankingView() {
                       </thead>
                       <tbody>
                         {activeDetailClass.entries.map((e, i) => (
-                          <tr key={i}>
+                          <tr
+                            key={i}
+                            style={e.isHoliday ? { background: '#f8fafc', opacity: 0.55 } : undefined}
+                          >
                             <td>{e.dayLabel}</td>
                             <td>{e.session}</td>
                             <td>{e.period}</td>
                             <td>
-                              {e.signed ? (
+                              {e.isHoliday ? (
+                                <span
+                                  className="badge"
+                                  style={{ background: '#e2e8f0', color: '#475569' }}
+                                >
+                                  Ngày nghỉ (không tính)
+                                </span>
+                              ) : e.signed ? (
                                 <span
                                   className="badge"
                                   style={{ background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0' }}

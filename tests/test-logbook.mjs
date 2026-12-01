@@ -3,6 +3,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import * as XLSX from 'xlsx';
 import {
   analyzeLogbookData,
+  extractAvailableDays,
   parseClassSummaryExcel,
   parseTeacherSummaryExcel,
 } from '../src/utils/logbookAnalyzer.js';
@@ -271,6 +272,42 @@ async function runLogbookTests() {
     defval: '',
   });
   assert.ok(wrongSheet1.some((row) => String(row[1]).includes('Trần Thị Diễm Hương')));
+
+  console.log('5. Testing holiday exclusion (e.g. 24/11/2026)...');
+  const holidayPayload = {
+    week: '12',
+    classes: [
+      {
+        className: '10A1',
+        gvcnSigned: true,
+        entries: [
+          { dayLabel: 'Thứ hai (23/11/2026)', session: 'Sáng', period: 1, signed: true, subject: 'Toán', teacher: 'Châu Huy', score: 40, comment: 'Tốt' },
+          { dayLabel: 'Thứ ba (24/11/2026)', session: 'Sáng', period: 1, signed: false, subject: 'Lý', teacher: 'La Diễm Kiều', score: null, comment: '' },
+          { dayLabel: 'Thứ ba (24/11/2026)', session: 'Sáng', period: 2, signed: true, subject: 'Lý', teacher: 'La Diễm Kiều', score: 30, comment: 'Nhầm' },
+        ],
+      },
+    ],
+  };
+  const availDays = extractAvailableDays(holidayPayload);
+  assert.equal(availDays.length, 2);
+  assert.equal(availDays[1].key, '24/11/2026');
+
+  const resHoliday = analyzeLogbookData({
+    logbookPayload: holidayPayload,
+    excludedDates: ['24/11/2026'],
+  });
+  const c10a1H = resHoliday.classResults[0];
+  assert.equal(c10a1H.totalPeriods, 1, 'Holiday 24/11 excluded from totalPeriods');
+  assert.equal(c10a1H.signedCount, 1, 'Holiday 24/11 excluded from signedCount');
+  assert.equal(c10a1H.validScoreSum, 40, 'Holiday 24/11 excluded from score sum');
+  assert.equal(c10a1H.avgScoreRounded, 40);
+
+  const bbHoliday = computeBienBanRows({
+    teachers: DEFAULT_BIEN_BAN_TEACHERS,
+    logbookPayload: holidayPayload,
+    excludedDates: ['24/11/2026'],
+  });
+  assert.equal(bbHoliday.find((r) => r.name === 'La Diễm Kiều').gvbmText, 'Đầy đủ', 'Unsigned period on 24/11 ignored when 24/11 is holiday');
 
   console.log('ALL LOGBOOK TESTS PASSED!');
 }

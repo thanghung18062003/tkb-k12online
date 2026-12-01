@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
+import { isDateExcluded } from './logbookAnalyzer.js';
 import { cleanText, normalizeClassName, stripAccentsAndSpaces } from './subjectMapper.js';
 
 export const DEFAULT_BIEN_BAN_TEACHERS = [
@@ -290,6 +291,7 @@ export function computeBienBanRows({
   teachers = DEFAULT_BIEN_BAN_TEACHERS,
   logbookPayload,
   classSummaryMap = null,
+  excludedDates = [],
 }) {
   const classes = logbookPayload?.classes || [];
 
@@ -324,6 +326,7 @@ export function computeBienBanRows({
     const className = cleanText(cls.className);
     for (const entry of cls.entries || []) {
       if (entry.signed) continue;
+      if (isDateExcluded(entry.dayLabel, excludedDates)) continue;
       const rawTeacher = cleanText(entry.teacher);
       if (!rawTeacher) continue;
 
