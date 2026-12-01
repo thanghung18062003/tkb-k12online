@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server.mjs",
-    "test": "node tests/test-pipeline.mjs"
+    "test": "node tests/test-pipeline.mjs && node tests/test-logbook.mjs"
   },
   "dependencies": {
     "jszip": "^3.10.1",

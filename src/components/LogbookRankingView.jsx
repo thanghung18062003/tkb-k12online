@@ -1,0 +1,1034 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  AlertTriangle,
+  Award,
+  Bookmark,
+  Check,
+  CheckCircle2,
+  ClipboardCopy,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  FileWarning,
+  FlaskConical,
+  Search,
+  Sparkles,
+  Upload,
+  UserCheck,
+} from 'lucide-react';
+import {
+  analyzeLogbookData,
+  parseClassSummaryExcel,
+  parseTeacherSummaryExcel,
+} from '../utils/logbookAnalyzer.js';
+import { getK12BookmarkletHref, getK12CollectorCode } from '../utils/k12CollectorScript.js';
+import { createSampleLogbookPayload } from '../utils/logbookSample.js';
+
+const K12_LOGBOOK_URL =
+  'https://hcm.k12online.vn/79000807/page/Software/School/ClassLogbook/Admin/Classroom/list?&&roles[0]=64bb52e205f1479a3c000708&roles[1]=5a52cdc5e138230385181692&hideInModule=0&isDisplayedInModule=0&isModuleRootMenu=0&showWhenHaveChild=0&targetBlank=0&menuId=68f3031f2a75cd29d80b1d54&m=68ee078eb693496395098e66&site=2003502';
+
+export default function LogbookRankingView() {
+  const [logbookPayload, setLogbookPayload] = useState(null);
+  const [logbookFileName, setLogbookFileName] = useState('');
+  const [classSummaryMap, setClassSummaryMap] = useState(null);
+  const [classSummaryFileName, setClassSummaryFileName] = useState('');
+  const [teacherSummaryList, setTeacherSummaryList] = useState(null);
+  const [teacherSummaryFileName, setTeacherSummaryFileName] = useState('');
+
+  const [errorMsg, setErrorMsg] = useState('');
+  const [copiedScript, setCopiedScript] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+
+  // Scoring rules
+  const [maxScorePerPeriod, setMaxScorePerPeriod] = useState(40);
+  const [autoCapOverMax, setAutoCapOverMax] = useState(false);
+  const [tieBreakBySignedCount, setTieBreakBySignedCount] = useState(true);
+  const [scoreOverrides, setScoreOverrides] = useState({});
+
+  // View tabs
+  const [subTab, setSubTab] = useState('rankings'); // 'rankings' | 'anomalies' | 'unsigned' | 'detail'
+  const [unsignedFilterClass, setUnsignedFilterClass] = useState('ALL');
+  const [unsignedSearch, setUnsignedSearch] = useState('');
+  const [onlyWithContent, setOnlyWithContent] = useState(true);
+  const [selectedDetailClass, setSelectedDetailClass] = useState('');
+
+  const jsonInputRef = useRef(null);
+  const classSummaryRef = useRef(null);
+  const teacherSummaryRef = useRef(null);
+  const bookmarkletAnchorRef = useRef(null);
+
+  useEffect(() => {
+    if (bookmarkletAnchorRef.current) {
+      bookmarkletAnchorRef.current.href = getK12BookmarkletHref();
+    }
+  }, []);
+
+  const analysis = useMemo(() => {
+    if (!logbookPayload) return null;
+    return analyzeLogbookData({
+      logbookPayload,
+      classSummaryMap,
+      maxScorePerPeriod: Number(maxScorePerPeriod) || 40,
+      autoCapOverMax,
+      tieBreakBySignedCount,
+      scoreOverrides,
+    });
+  }, [
+    logbookPayload,
+    classSummaryMap,
+    maxScorePerPeriod,
+    autoCapOverMax,
+    tieBreakBySignedCount,
+    scoreOverrides,
+  ]);
+
+  const activeDetailClass = useMemo(() => {
+    if (!analysis || analysis.classResults.length === 0) return null;
+    return (
+      analysis.classResults.find((c) => c.normalizedName === selectedDetailClass) ||
+      analysis.classResults[0]
+    );
+  }, [analysis, selectedDetailClass]);
+
+  const loadJsonPayload = (text, label) => {
+    setErrorMsg('');
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || !Array.isArray(parsed.classes)) {
+        throw new Error('File JSON không đúng định dạng Sổ đầu bài K12.');
+      }
+      setLogbookPayload(parsed);
+      setLogbookFileName(label);
+      setScoreOverrides({});
+      setSelectedDetailClass(parsed.classes[0]?.className?.toUpperCase() || '');
+    } catch (err) {
+      setErrorMsg(`Lỗi đọc dữ liệu Sổ đầu bài: ${err.message}`);
+    }
+  };
+
+  const handleJsonFile = async (file) => {
+    if (!file) return;
+    const text = await file.text();
+    loadJsonPayload(text, file.name);
+  };
+
+  const handleClassSummaryFile = async (file) => {
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const map = parseClassSummaryExcel(buf);
+      setClassSummaryMap(map);
+      setClassSummaryFileName(file.name);
+    } catch (err) {
+      setErrorMsg(`Lỗi đọc file Thống kê lớp: ${err.message}`);
+    }
+  };
+
+  const handleTeacherSummaryFile = async (file) => {
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const list = parseTeacherSummaryExcel(buf);
+      setTeacherSummaryList(list);
+      setTeacherSummaryFileName(file.name);
+    } catch (err) {
+      setErrorMsg(`Lỗi đọc file Thống kê giáo viên: ${err.message}`);
+    }
+  };
+
+  const handleCopyCollectorScript = async () => {
+    await navigator.clipboard.writeText(getK12CollectorCode());
+    setCopiedScript(true);
+    setTimeout(() => setCopiedScript(false), 2500);
+  };
+
+  const handleLoadSample = () => {
+    const sample = createSampleLogbookPayload();
+    setLogbookPayload(sample);
+    setLogbookFileName('SoDauBai_Tuan_12_Mau_THPT_DaPhuoc.json (Dữ liệu mẫu)');
+    setScoreOverrides({});
+    setSelectedDetailClass('12A6');
+    setErrorMsg('');
+  };
+
+  const handleExportExcel = () => {
+    if (!analysis) return;
+    const wb = XLSX.utils.book_new();
+
+    for (const gradeKey of ['10', '11', '12']) {
+      const rows = analysis.rankingsByGrade[gradeKey] || [];
+      const aoa = [
+        [`BẢNG XẾP HẠNG SỔ ĐẦU BÀI - KHỐI ${gradeKey}`],
+        [analysis.weekLabel || ''],
+        [
+          'Hạng',
+          'Lớp',
+          'Tổng số tiết',
+          'Số tiết GVBM đã ký',
+          'Tiết có điểm nhưng chưa ký',
+          'Tổng điểm hợp lệ',
+          'Điểm trung bình',
+          'Điểm K12 gốc báo cáo',
+          'Chênh lệch K12',
+          'GVCN ký chốt tuần',
+          'Ghi chú bất thường',
+        ],
+        ...rows.map((r) => [
+          r.rank,
+          r.className,
+          r.totalPeriods,
+          r.signedCount,
+          r.unsignedWithScoreCount,
+          r.validScoreSum,
+          r.avgScoreRounded,
+          r.k12TotalScore ?? '',
+          r.k12Diff ?? '',
+          r.gvcnStatus,
+          r.anomalyCount > 0 ? `${r.anomalyCount} tiết lỗi` : '',
+        ]),
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = [
+        { wch: 7 },
+        { wch: 10 },
+        { wch: 13 },
+        { wch: 18 },
+        { wch: 24 },
+        { wch: 18 },
+        { wch: 16 },
+        { wch: 18 },
+        { wch: 15 },
+        { wch: 18 },
+        { wch: 18 },
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, `Xep hang Khoi ${gradeKey}`);
+    }
+
+    // Sheet: Anomalies & Unsigned with score/comment
+    const issueAoa = [
+      ['DANH SÁCH TIẾT BẤT THƯỜNG VÀ TIẾT CHƯA KÝ CÓ ĐIỂM / NHẬN XÉT'],
+      ['Loại', 'Lớp', 'Thứ', 'Buổi', 'Tiết', 'Môn học', 'Giáo viên', 'Điểm hiện tại', 'Chi tiết'],
+      ...analysis.allAnomalies.map((a) => [
+        'Bất thường điểm',
+        a.className,
+        a.dayLabel,
+        a.session,
+        a.period,
+        a.subject,
+        a.teacher,
+        a.effectiveScore ?? '',
+        a.reason,
+      ]),
+      ...analysis.unsignedWithContent.map((u) => [
+        'Chưa ký',
+        u.className,
+        u.dayLabel,
+        u.session,
+        u.period,
+        u.subject,
+        u.teacher,
+        u.score ?? '',
+        u.statusLabel,
+      ]),
+    ];
+    const wsIssues = XLSX.utils.aoa_to_sheet(issueAoa);
+    wsIssues['!cols'] = [
+      { wch: 16 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 10 },
+      { wch: 7 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 32 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsIssues, 'Bat thuong & Chua ky');
+
+    const today = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(wb, `XepHang_SoDauBai_${today}.xlsx`);
+  };
+
+  const filteredUnsignedList = useMemo(() => {
+    if (!analysis) return [];
+    const base = onlyWithContent
+      ? analysis.unsignedWithContent
+      : [...analysis.unsignedWithContent, ...analysis.unsignedEmpty.map((e) => ({
+          ...e,
+          score: null,
+          comment: '',
+          statusLabel: 'Chưa nhận xét & chưa ký',
+        }))];
+
+    return base.filter((item) => {
+      if (unsignedFilterClass !== 'ALL' && item.normalizedName !== unsignedFilterClass) {
+        return false;
+      }
+      if (unsignedSearch.trim()) {
+        const q = unsignedSearch.trim().toLowerCase();
+        return (
+          item.className.toLowerCase().includes(q) ||
+          item.teacher.toLowerCase().includes(q) ||
+          item.subject.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [analysis, onlyWithContent, unsignedFilterClass, unsignedSearch]);
+
+  const totalSigned = analysis
+    ? analysis.classResults.reduce((s, c) => s + c.signedCount, 0)
+    : 0;
+  const totalUnsignedWithScore = analysis
+    ? analysis.classResults.reduce((s, c) => s + c.unsignedWithScoreCount, 0)
+    : 0;
+  const activeAnomaliesCount = analysis
+    ? analysis.allAnomalies.filter((a) => !a.autoCapped).length
+    : 0;
+
+  return (
+    <div>
+      {errorMsg && (
+        <div className="alert-banner alert-error">
+          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>{errorMsg}</div>
+        </div>
+      )}
+
+      {/* Step 1: 1-Click K12 Collector Box */}
+      <section className="card collector-card">
+        <div className="collector-head">
+          <div>
+            <span className="step-badge">Bước 1 · Thu thập 37 lớp trong 10 giây</span>
+            <h2>Công cụ lấy Sổ đầu bài 1-Click ngay trên trang K12Online</h2>
+            <p className="subtitle">
+              Vì K12Online yêu cầu đăng nhập, thầy/cô chạy nút dưới đây ngay trên tab K12Online để tự động đọc từng tiết của cả 37 lớp (tách chuẩn tiết <b>GVBM đã ký</b> vs <b>đã nhận xét nhưng chưa ký</b>).
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <a
+              href={K12_LOGBOOK_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-outline btn-sm"
+            >
+              <ExternalLink size={15} />
+              Mở trang Ký chốt Sổ đầu bài K12
+            </a>
+            <button type="button" className="btn btn-outline btn-sm" onClick={handleLoadSample}>
+              <FlaskConical size={15} />
+              Chạy thử dữ liệu mẫu
+            </button>
+          </div>
+        </div>
+
+        <div className="collector-methods">
+          <div className="collector-method-box">
+            <div className="method-title">
+              <Bookmark size={16} color="#2563eb" />
+              Cách 1 (Khuyên dùng · 1-Click): Bookmarklet trên thanh dấu trang
+            </div>
+            <p>
+              Kéo nút màu xanh bên dưới lên <b>Thanh dấu trang (Bookmarks Bar)</b> của Edge/Chrome (bấm <code>Ctrl+Shift+B</code> nếu chưa thấy thanh). Sau này chỉ cần mở trang K12Online → bấm vào dấu trang đó!
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <a
+                ref={bookmarkletAnchorRef}
+                className="btn btn-primary btn-sm bookmarklet-pill"
+                onClick={(e) => {
+                  e.preventDefault();
+                  alert(
+                    'Hãy KÉO nút này thả lên thanh Dấu trang (Bookmarks Bar) của trình duyệt, sau đó sang tab K12Online và bấm vào nó!'
+                  );
+                }}
+              >
+                <Sparkles size={15} />
+                Lấy Sổ Đầu Bài K12 (Kéo lên thanh dấu trang)
+              </a>
+            </div>
+          </div>
+
+          <div className="collector-method-box">
+            <div className="method-title">
+              <ClipboardCopy size={16} color="#0d9488" />
+              Cách 2: Copy mã Script chạy nhanh trong Console (F12)
+            </div>
+            <p>
+              Ở tab K12Online → bấm <code>F12</code> → chọn tab <b>Console</b> → gõ <code>allow pasting</code> (nếu được hỏi) → dán mã vừa copy rồi nhấn <code>Enter</code>.
+            </p>
+            <button type="button" className="btn btn-outline btn-sm" onClick={handleCopyCollectorScript}>
+              {copiedScript ? <Check size={15} color="#16a34a" /> : <ClipboardCopy size={15} />}
+              {copiedScript ? 'Đã copy mã Script!' : 'Copy mã Script lấy 37 lớp'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Step 2: Upload collected JSON + Optional cross-check Excels */}
+      <div className="upload-grid">
+        <section className="card upload-card">
+          <div className="upload-card-head">
+            <div>
+              <span className="step-badge">Bước 2 · Dữ liệu chi tiết từng tiết</span>
+              <h2>Tải file JSON Sổ đầu bài (từ công cụ 1-Click)</h2>
+              <p className="subtitle">
+                File <code>SoDauBai_Tuan_XX.json</code> vừa tải về từ trang K12Online
+              </p>
+            </div>
+            {logbookPayload && <CheckCircle2 size={22} color="#16a34a" />}
+          </div>
+
+          <input
+            ref={jsonInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              handleJsonFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+
+          <div
+            className={`dropzone ${logbookPayload ? 'loaded' : ''}`}
+            onClick={() => jsonInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleJsonFile(e.dataTransfer.files?.[0]);
+            }}
+          >
+            <div className="dropzone-main">
+              <Upload size={18} />
+              <span>
+                {logbookFileName || 'Chọn hoặc kéo thả file SoDauBai_Tuan_XX.json vào đây'}
+              </span>
+            </div>
+            <div className="dropzone-hint">
+              Hoặc dùng nút dán JSON trực tiếp nếu thầy/cô chọn Copy JSON trên K12
+            </div>
+          </div>
+
+          <div className="file-meta">
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => setShowPasteModal(true)}
+            >
+              Dán JSON trực tiếp
+            </button>
+            {logbookPayload && (
+              <>
+                <span className="meta-pill ok">{logbookPayload.classes.length} lớp</span>
+                {logbookPayload.weekLabel && (
+                  <span className="meta-pill">{logbookPayload.weekLabel}</span>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="card upload-card">
+          <div className="upload-card-head">
+            <div>
+              <span className="step-badge">Tùy chọn · Đối chiếu thêm Excel K12</span>
+              <h2>File Thống kê Lớp &amp; Giáo viên theo tuần (.xlsx/.csv)</h2>
+              <p className="subtitle">
+                Không bắt buộc — dùng để so sánh chênh lệch giữa báo cáo gốc K12 và điểm thực tế đã ký
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <input
+                ref={classSummaryRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  handleClassSummaryFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => classSummaryRef.current?.click()}
+              >
+                <FileSpreadsheet size={15} />
+                {classSummaryFileName ? 'Đã tải TK Lớp' : 'Tải file TK Lớp'}
+              </button>
+            </div>
+
+            <div>
+              <input
+                ref={teacherSummaryRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  handleTeacherSummaryFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => teacherSummaryRef.current?.click()}
+              >
+                <UserCheck size={15} />
+                {teacherSummaryFileName ? 'Đã tải TK Giáo viên' : 'Tải file TK Giáo viên'}
+              </button>
+            </div>
+          </div>
+
+          {(classSummaryMap || teacherSummaryList) && (
+            <div className="file-meta">
+              {classSummaryMap && (
+                <span className="meta-pill ok">
+                  TK Lớp: {Object.keys(classSummaryMap).length} lớp
+                </span>
+              )}
+              {teacherSummaryList && (
+                <span className="meta-pill ok">
+                  TK Giáo viên: {teacherSummaryList.length} GV
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Scoring Rules Controls */}
+          <div className="rule-inline-box">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>Điểm tối đa mỗi tiết:</span>
+              <input
+                type="number"
+                value={maxScorePerPeriod}
+                onChange={(e) => setMaxScorePerPeriod(e.target.value)}
+                style={{
+                  width: 68,
+                  padding: '3px 7px',
+                  borderRadius: 6,
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.82rem',
+                }}
+              />
+            </div>
+            <label className="checkbox-row" style={{ marginBottom: 4 }}>
+              <input
+                type="checkbox"
+                checked={autoCapOverMax}
+                onChange={(e) => setAutoCapOverMax(e.target.checked)}
+              />
+              <span>Tự động giới hạn điểm &gt; {maxScorePerPeriod} về {maxScorePerPeriod} (nếu tắt: báo đỏ để sửa tay)</span>
+            </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={tieBreakBySignedCount}
+                onChange={(e) => setTieBreakBySignedCount(e.target.checked)}
+              />
+              <span>Nếu bằng Điểm TB, ưu tiên lớp có nhiều tiết đã ký hơn (bỏ chọn = đồng hạng)</span>
+            </label>
+          </div>
+        </section>
+      </div>
+
+      {/* Results Area */}
+      {!analysis ? (
+        <div className="card empty-state">
+          <Award size={44} color="#94a3b8" />
+          <h3>Chưa có dữ liệu Sổ đầu bài</h3>
+          <p style={{ maxWidth: 560, margin: '0 auto 14px', fontSize: '0.9rem' }}>
+            Hãy chạy công cụ 1-Click trên tab K12Online để tải file <code>SoDauBai_Tuan_XX.json</code> về rồi kéo thả vào ô bên trên, hoặc bấm <b>Chạy thử dữ liệu mẫu</b> để xem trước cách xếp hạng.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* KPIs */}
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-label">Tổng số lớp</div>
+              <div className="kpi-value">{analysis.classResults.length}</div>
+              <div className="kpi-sub">
+                K10: {analysis.rankingsByGrade['10'].length} · K11: {analysis.rankingsByGrade['11'].length} · K12: {analysis.rankingsByGrade['12'].length}
+              </div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-label">Tiết GVBM đã ký</div>
+              <div className="kpi-value" style={{ color: '#15803d' }}>
+                {totalSigned}
+              </div>
+              <div className="kpi-sub">Được tính vào Điểm TB thi đua</div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-label">Có điểm nhưng chưa ký</div>
+              <div className="kpi-value" style={{ color: totalUnsignedWithScore > 0 ? '#d97706' : '#16a34a' }}>
+                {totalUnsignedWithScore}
+              </div>
+              <div className="kpi-sub">Đã loại khỏi điểm xếp hạng (K12 cộng nhầm!)</div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-label">Tiết bất thường</div>
+              <div className="kpi-value" style={{ color: activeAnomaliesCount > 0 ? '#dc2626' : '#16a34a' }}>
+                {activeAnomaliesCount}
+              </div>
+              <div className="kpi-sub">Điểm &gt; {maxScorePerPeriod} hoặc đã ký thiếu điểm</div>
+            </div>
+
+            <div className="kpi-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <button type="button" className="btn btn-success" onClick={handleExportExcel}>
+                <Download size={17} />
+                Xuất Excel Xếp hạng
+              </button>
+            </div>
+          </div>
+
+          <section className="card preview-card">
+            <div className="preview-toolbar">
+              <div className="tabs">
+                <button
+                  type="button"
+                  className={`tab-btn ${subTab === 'rankings' ? 'active' : ''}`}
+                  onClick={() => setSubTab('rankings')}
+                >
+                  <Award size={16} />
+                  Bảng Xếp Hạng Khối 10 / 11 / 12
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${subTab === 'anomalies' ? 'active' : ''}`}
+                  onClick={() => setSubTab('anomalies')}
+                >
+                  <AlertTriangle size={16} />
+                  Tiết bất thường (&gt;{maxScorePerPeriod}đ / thiếu điểm)
+                  <span className="tab-count">{analysis.allAnomalies.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${subTab === 'unsigned' ? 'active' : ''}`}
+                  onClick={() => setSubTab('unsigned')}
+                >
+                  <FileWarning size={16} />
+                  Tiết CHƯA KÝ
+                  <span className="tab-count">{analysis.unsignedWithContent.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${subTab === 'detail' ? 'active' : ''}`}
+                  onClick={() => setSubTab('detail')}
+                >
+                  <Search size={16} />
+                  Chi tiết từng lớp
+                </button>
+              </div>
+            </div>
+
+            {/* Subtab 1: Rankings by Grade */}
+            {subTab === 'rankings' && (
+              <div className="ranking-grades-wrap">
+                {['10', '11', '12'].map((gradeKey) => {
+                  const rows = analysis.rankingsByGrade[gradeKey] || [];
+                  if (rows.length === 0) return null;
+                  return (
+                    <div key={gradeKey} className="grade-block">
+                      <h3 className="grade-title">Bảng Xếp Hạng Khối {gradeKey} ({rows.length} lớp)</h3>
+                      <div style={{ overflowX: 'auto' }}>
+                        <table className="warning-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 65 }}>Hạng</th>
+                              <th>Lớp</th>
+                              <th>Tổng tiết</th>
+                              <th>Đã ký</th>
+                              <th>Có điểm chưa ký (đã loại)</th>
+                              <th>Tổng điểm hợp lệ</th>
+                              <th>Điểm TB</th>
+                              <th>Điểm K12 gốc</th>
+                              <th>GVCN chốt tuần</th>
+                              <th>Tình trạng</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.map((r) => (
+                              <tr key={r.normalizedName}>
+                                <td>
+                                  <span
+                                    className={`rank-badge ${
+                                      r.rank === 1
+                                        ? 'rank-1'
+                                        : r.rank === 2
+                                        ? 'rank-2'
+                                        : r.rank === 3
+                                        ? 'rank-3'
+                                        : ''
+                                    }`}
+                                  >
+                                    #{r.rank}
+                                  </span>
+                                </td>
+                                <td>
+                                  <b>{r.className}</b>
+                                </td>
+                                <td>{r.totalPeriods}</td>
+                                <td>
+                                  <b>{r.signedCount}</b> ({r.signedRate}%)
+                                </td>
+                                <td>
+                                  {r.unsignedWithScoreCount > 0 ? (
+                                    <span className="badge badge-amber">
+                                      {r.unsignedWithScoreCount} tiết (+{r.unsignedWithScoreSum}đ)
+                                    </span>
+                                  ) : (
+                                    '0'
+                                  )}
+                                </td>
+                                <td>{r.validScoreSum}</td>
+                                <td>
+                                  <b style={{ fontSize: '0.96rem', color: '#1d4ed8' }}>
+                                    {r.avgScoreRounded.toFixed(2)}
+                                  </b>
+                                </td>
+                                <td>
+                                  {r.k12TotalScore !== null ? (
+                                    <span>
+                                      {r.k12TotalScore}
+                                      {r.k12Diff !== 0 && (
+                                        <span
+                                          style={{
+                                            fontSize: '0.75rem',
+                                            color: r.k12Diff > 0 ? '#d97706' : '#dc2626',
+                                            marginLeft: 5,
+                                          }}
+                                        >
+                                          ({r.k12Diff > 0 ? `+${r.k12Diff}` : r.k12Diff})
+                                        </span>
+                                      )}
+                                    </span>
+                                  ) : (
+                                    '—'
+                                  )}
+                                </td>
+                                <td>{r.gvcnStatus}</td>
+                                <td>
+                                  {r.anomalyCount > 0 ? (
+                                    <button
+                                      type="button"
+                                      className="badge badge-red"
+                                      style={{ cursor: 'pointer', border: '1px solid #fecaca' }}
+                                      onClick={() => setSubTab('anomalies')}
+                                    >
+                                      {r.anomalyCount} tiết lỗi — Sửa
+                                    </button>
+                                  ) : (
+                                    <span style={{ color: '#16a34a', fontWeight: 600 }}>Chuẩn</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Subtab 2: Anomalies */}
+            {subTab === 'anomalies' && (
+              <div className="warnings-wrap">
+                {analysis.allAnomalies.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '28px 16px' }}>
+                    <CheckCircle2 size={38} color="#16a34a" />
+                    <h3>Không có tiết nào bị lỗi điểm!</h3>
+                    <p>Tất cả tiết đã ký đều có điểm hợp lệ từ 0 đến {maxScorePerPeriod}.</p>
+                  </div>
+                ) : (
+                  <table className="warning-table">
+                    <thead>
+                      <tr>
+                        <th>Lớp</th>
+                        <th>Thời điểm</th>
+                        <th>Môn / Giáo viên</th>
+                        <th>Điểm gốc</th>
+                        <th>Lý do</th>
+                        <th>Sửa điểm trực tiếp</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analysis.allAnomalies.map((a) => (
+                        <tr key={a.entryId}>
+                          <td>
+                            <b>{a.className}</b>
+                          </td>
+                          <td>
+                            {a.dayLabel} · {a.session} · Tiết {a.period}
+                          </td>
+                          <td>
+                            <div>{a.subject}</div>
+                            <div style={{ fontSize: '0.76rem', color: '#64748b' }}>{a.teacher}</div>
+                          </td>
+                          <td>
+                            <span className="badge badge-red">
+                              {a.rawScore ?? 'Trống'}
+                            </span>
+                          </td>
+                          <td>{a.reason}</td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <input
+                                type="number"
+                                style={{
+                                  width: 72,
+                                  padding: '5px 8px',
+                                  borderRadius: 7,
+                                  border: '1px solid #cbd5e1',
+                                }}
+                                value={
+                                  Object.prototype.hasOwnProperty.call(scoreOverrides, a.entryId)
+                                    ? scoreOverrides[a.entryId]
+                                    : a.effectiveScore ?? ''
+                                }
+                                onChange={(e) =>
+                                  setScoreOverrides({
+                                    ...scoreOverrides,
+                                    [a.entryId]: e.target.value,
+                                  })
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() =>
+                                  setScoreOverrides({
+                                    ...scoreOverrides,
+                                    [a.entryId]: maxScorePerPeriod,
+                                  })
+                                }
+                              >
+                                Đặt = {maxScorePerPeriod}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+
+            {/* Subtab 3: Unsigned Periods */}
+            {subTab === 'unsigned' && (
+              <div className="warnings-wrap">
+                <div className="filter-controls" style={{ marginBottom: 14 }}>
+                  <select
+                    className="filter-select"
+                    value={unsignedFilterClass}
+                    onChange={(e) => setUnsignedFilterClass(e.target.value)}
+                  >
+                    <option value="ALL">Tất cả các lớp ({analysis.classResults.length})</option>
+                    {analysis.classResults.map((c) => (
+                      <option key={c.normalizedName} value={c.normalizedName}>
+                        {c.className}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    className="search-input"
+                    placeholder="Tìm tên giáo viên, môn, lớp..."
+                    value={unsignedSearch}
+                    onChange={(e) => setUnsignedSearch(e.target.value)}
+                  />
+                  <label className="checkbox-row" style={{ alignItems: 'center' }}>
+                    <input
+                      type="checkbox"
+                      checked={onlyWithContent}
+                      onChange={(e) => setOnlyWithContent(e.target.checked)}
+                    />
+                    <span>Chỉ hiện tiết đã nhập điểm/nhận xét nhưng quên ký</span>
+                  </label>
+                </div>
+
+                {filteredUnsignedList.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '24px' }}>
+                    <CheckCircle2 size={34} color="#16a34a" />
+                    <h3>Không có tiết nào khớp bộ lọc</h3>
+                  </div>
+                ) : (
+                  <table className="warning-table">
+                    <thead>
+                      <tr>
+                        <th>Lớp</th>
+                        <th>Thời điểm</th>
+                        <th>Môn học</th>
+                        <th>Giáo viên</th>
+                        <th>Điểm nhập</th>
+                        <th>Trạng thái</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUnsignedList.map((u) => (
+                        <tr key={u.entryId}>
+                          <td>
+                            <b>{u.className}</b>
+                          </td>
+                          <td>
+                            {u.dayLabel} · {u.session} · Tiết {u.period}
+                          </td>
+                          <td>{u.subject || '—'}</td>
+                          <td>{u.teacher || '—'}</td>
+                          <td>
+                            {u.score !== null ? <b>{u.score}</b> : '—'}
+                          </td>
+                          <td>
+                            <span
+                              className={`badge ${
+                                u.score !== null ? 'badge-amber' : 'badge-red'
+                              }`}
+                            >
+                              {u.statusLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+
+            {/* Subtab 4: Detail per class */}
+            {subTab === 'detail' && (
+              <div className="class-view-wrap">
+                <div className="class-pills">
+                  {analysis.classResults.map((c) => (
+                    <button
+                      key={c.normalizedName}
+                      type="button"
+                      className={`class-pill ${
+                        activeDetailClass?.normalizedName === c.normalizedName ? 'active' : ''
+                      }`}
+                      onClick={() => setSelectedDetailClass(c.normalizedName)}
+                    >
+                      {c.className}
+                    </button>
+                  ))}
+                </div>
+
+                {activeDetailClass && (
+                  <div>
+                    <div style={{ marginBottom: 10, fontSize: '0.88rem', color: '#475569' }}>
+                      Lớp <b>{activeDetailClass.className}</b> · Đã ký:{' '}
+                      <b>
+                        {activeDetailClass.signedCount}/{activeDetailClass.totalPeriods}
+                      </b>{' '}
+                      · Tổng điểm hợp lệ: <b>{activeDetailClass.validScoreSum}</b> · Điểm TB:{' '}
+                      <b style={{ color: '#1d4ed8' }}>{activeDetailClass.avgScoreRounded.toFixed(2)}</b>
+                    </div>
+                    <table className="warning-table">
+                      <thead>
+                        <tr>
+                          <th>Thứ</th>
+                          <th>Buổi</th>
+                          <th>Tiết</th>
+                          <th>Trạng thái</th>
+                          <th>Môn học</th>
+                          <th>Giáo viên</th>
+                          <th>Điểm</th>
+                          <th>Nhận xét</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeDetailClass.entries.map((e, i) => (
+                          <tr key={i}>
+                            <td>{e.dayLabel}</td>
+                            <td>{e.session}</td>
+                            <td>{e.period}</td>
+                            <td>
+                              {e.signed ? (
+                                <span
+                                  className="badge"
+                                  style={{ background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0' }}
+                                >
+                                  GVBM đã ký
+                                </span>
+                              ) : (
+                                <span className="badge badge-amber">Chưa ký</span>
+                              )}
+                            </td>
+                            <td>{e.subject}</td>
+                            <td>{e.teacher}</td>
+                            <td>
+                              <b>{e.score ?? '—'}</b>
+                            </td>
+                            <td>{e.comment || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* Paste JSON Modal */}
+      {showPasteModal && (
+        <div className="modal-backdrop" onClick={() => setShowPasteModal(false)}>
+          <div className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+            <h3>Dán dữ liệu JSON Sổ đầu bài</h3>
+            <div className="modal-meta">
+              Dán chuỗi JSON đã copy từ công cụ thu thập 1-Click trên K12Online:
+            </div>
+            <textarea
+              rows={8}
+              style={{
+                width: '100%',
+                padding: 10,
+                borderRadius: 8,
+                border: '1px solid #cbd5e1',
+                fontFamily: 'monospace',
+                fontSize: '0.8rem',
+                marginBottom: 12,
+              }}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder='{"source":"k12online-collector-v1","classes":[...]}'
+            />
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" onClick={() => setShowPasteModal(false)}>
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  loadJsonPayload(pasteText, 'Dữ liệu JSON dán trực tiếp');
+                  setShowPasteModal(false);
+                  setPasteText('');
+                }}
+              >
+                Nạp dữ liệu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

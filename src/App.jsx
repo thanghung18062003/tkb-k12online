@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   Table2,
   Upload,
 } from 'lucide-react';
+import LogbookRankingView from './components/LogbookRankingView.jsx';
 import { generateFilledK12Xlsx, parseK12Template } from './utils/k12Template.js';
 import { parseSchoolSheetFromWorkbook, parseSchoolWorkbook } from './utils/schoolParser.js';
 import { buildScheduleMapping } from './utils/scheduleConverter.js';
@@ -45,6 +47,7 @@ function triggerBrowserDownload(bytes, filename) {
 }
 
 export default function App() {
+  const [appMode, setAppMode] = useState('tkb'); // 'tkb' | 'logbook'
   const [k12FileMeta, setK12FileMeta] = useState(null);
   const [k12Data, setK12Data] = useState(null);
   const [schoolFileMeta, setSchoolFileMeta] = useState(null);
@@ -249,41 +252,68 @@ export default function App() {
             />
           </div>
           <div>
-            <h1>Phần mềm Hỗ trợ Nhập Thời Khóa Biểu K12Online</h1>
+            <h1>Bộ Công Cụ Hỗ Trợ K12Online · Trường THPT Đa Phước</h1>
             <p>
-              Trường THPT Đa Phước · Tự động đọc sheet &quot;HS&quot; và điền vào file mẫu K12Online (giữ nguyên 100% hộp thả)
+              Nhập Thời khóa biểu tự động từ sheet &quot;HS&quot; &amp; Tính điểm Xếp hạng Sổ đầu bài Khối 10/11/12
             </p>
           </div>
         </div>
-        <div className="header-actions">
-          <button
-            type="button"
-            className="btn btn-ghost-light"
-            onClick={handleLoadSample}
-            disabled={isLoadingSample}
-          >
-            <FlaskConical size={16} />
-            {isLoadingSample ? 'Đang tạo mẫu...' : 'Chạy thử dữ liệu mẫu THPT Đa Phước'}
-          </button>
-          {(k12Data || schoolData) && (
+        {appMode === 'tkb' && (
+          <div className="header-actions">
             <button
               type="button"
               className="btn btn-ghost-light"
-              onClick={() => {
-                setK12Data(null);
-                setK12FileMeta(null);
-                setSchoolData(null);
-                setSchoolFileMeta(null);
-                setManualOverrides({});
-                setErrorMsg('');
-              }}
+              onClick={handleLoadSample}
+              disabled={isLoadingSample}
             >
-              <RotateCcw size={16} />
-              Làm lại
+              <FlaskConical size={16} />
+              {isLoadingSample ? 'Đang tạo mẫu...' : 'Chạy thử dữ liệu mẫu THPT Đa Phước'}
             </button>
-          )}
-        </div>
+            {(k12Data || schoolData) && (
+              <button
+                type="button"
+                className="btn btn-ghost-light"
+                onClick={() => {
+                  setK12Data(null);
+                  setK12FileMeta(null);
+                  setSchoolData(null);
+                  setSchoolFileMeta(null);
+                  setManualOverrides({});
+                  setErrorMsg('');
+                }}
+              >
+                <RotateCcw size={16} />
+                Làm lại
+              </button>
+            )}
+          </div>
+        )}
       </header>
+
+      {/* Main Feature Switcher */}
+      <nav className="mode-switcher">
+        <button
+          type="button"
+          className={`mode-btn ${appMode === 'tkb' ? 'active' : ''}`}
+          onClick={() => setAppMode('tkb')}
+        >
+          <Calendar size={18} />
+          1. Nhập Thời Khóa Biểu K12
+        </button>
+        <button
+          type="button"
+          className={`mode-btn ${appMode === 'logbook' ? 'active' : ''}`}
+          onClick={() => setAppMode('logbook')}
+        >
+          <Award size={18} />
+          2. Tính điểm &amp; Xếp hạng Sổ đầu bài (Khối 10/11/12)
+        </button>
+      </nav>
+
+      {appMode === 'logbook' ? (
+        <LogbookRankingView />
+      ) : (
+        <>
 
       {errorMsg && (
         <div className="alert-banner alert-error">
@@ -1095,6 +1125,8 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
