@@ -3,10 +3,13 @@
  * that runs on hcm.k12online.vn (page: Kết quả học tập > Bảng điểm / TrainingAccount/detail)
  * while the user is logged in.
  *
- * Includes TWO modes in plain Vietnamese:
- * 1. Tải tất cả file mẫu bảng điểm từ K12 về 1 file .ZIP
- * 2. Đẩy tất cả file bảng điểm đã điền (.ZIP hoặc nhiều file .xlsx) lên K12Online
- *    via ScoreImport/importExcel + TaskQueue/check.
+ * Features:
+ * 1. Dynamically lists ALL subjects from K12Online's subject filter (default-checking
+ *    the 12 core curriculum subjects while allowing 1-click selection of any subject,
+ *    including newly added school subjects without code changes).
+ * 2. Dynamically loads classes for Grades 10/11/12 with Grade + Class filters.
+ * 3. Supports batch downloading all templates to 1 .ZIP AND batch uploading
+ *    filled Excel files back to K12Online (with 31s cooldown + resume history).
  */
 
 export function getK12GradeCollectorCode() {
@@ -54,25 +57,20 @@ export function getK12GradeCollectorCode() {
     return c.toUpperCase();
   };
 
-  const SUBJECT_CHOICES = [
-    { key: 'TOAN', label: 'Toán', def: true },
-    { key: 'NGU_VAN', label: 'Ngữ văn', def: true },
-    { key: 'NGOAI_NGU', label: 'Ngoại ngữ', def: true },
-    { key: 'VAT_LI', label: 'Vật lí', def: true },
-    { key: 'HOA_HOC', label: 'Hóa học', def: true },
-    { key: 'SINH_HOC', label: 'Sinh học', def: true },
-    { key: 'LICH_SU', label: 'Lịch sử', def: true },
-    { key: 'DIA_LI', label: 'Địa lí', def: true },
-    { key: 'GDKTPL', label: 'GD KT & PL', def: true },
-    { key: 'TIN_HOC', label: 'Tin học', def: true },
-    { key: 'GDTC', label: 'GD Thể chất', def: true },
-    { key: 'GDDP', label: 'GD Địa phương', def: true },
-    { key: 'TIENG_ANH_KHAC', label: 'Tiếng Anh (khác)', def: false },
-    { key: 'THE_DUC', label: 'Thể dục (cũ)', def: false },
-    { key: 'CONG_NGHE', label: 'Công nghệ', def: false },
-    { key: 'GDQPAN', label: 'GD QP & AN', def: false },
-    { key: 'HDTN', label: 'HĐTN-HN', def: false },
-  ];
+  const DEFAULT_SUBJECT_KEYS = new Set([
+    'TOAN',
+    'NGU_VAN',
+    'NGOAI_NGU',
+    'VAT_LI',
+    'HOA_HOC',
+    'SINH_HOC',
+    'LICH_SU',
+    'DIA_LI',
+    'GDKTPL',
+    'TIN_HOC',
+    'GDTC',
+    'GDDP',
+  ]);
 
   // Pure-JS CRC32 + STORE ZIP writer
   const crcTable = (() => {
@@ -223,11 +221,12 @@ export function getK12GradeCollectorCode() {
         position: fixed; inset: 0;
         background: rgba(15, 23, 42, 0.56);
         display: flex; align-items: center; justify-content: center;
-        padding: 16px;
+        padding: 12px;
       }
       .card {
         background: #ffffff; border-radius: 14px;
-        max-width: 620px; width: 100%; padding: 20px 22px;
+        max-width: 680px; width: 100%; max-height: 94vh; overflow-y: auto;
+        padding: 18px 20px;
         box-shadow: 0 20px 45px rgba(0, 0, 0, 0.34);
         color: #0f172a;
       }
@@ -240,7 +239,7 @@ export function getK12GradeCollectorCode() {
       .close-btn:hover { background: #e2e8f0; }
       .mode-tabs {
         display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-        background: #f1f5f9; padding: 4px; border-radius: 10px; margin-bottom: 12px;
+        background: #f1f5f9; padding: 4px; border-radius: 10px; margin-bottom: 10px;
       }
       .mode-tab {
         padding: 8px 10px; border: none; border-radius: 8px;
@@ -251,63 +250,78 @@ export function getK12GradeCollectorCode() {
         background: #ffffff; color: #1e3a8a;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
       }
-      .status { font-size: 13.5px; color: #334155; margin-bottom: 12px; line-height: 1.45; }
+      .status { font-size: 13px; color: #334155; margin-bottom: 10px; line-height: 1.45; }
       .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-      .label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; color: #334155; }
+      .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+      .label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; color: #334155; }
       .sel {
-        width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1;
-        border-radius: 8px; font-size: 13px; background: #fff; color: #0f172a;
+        width: 100%; padding: 7px 9px; border: 1px solid #cbd5e1;
+        border-radius: 8px; font-size: 12.5px; background: #fff; color: #0f172a;
       }
-      .subj-box {
+      .filter-box {
         background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 9px;
-        padding: 10px 12px; margin-bottom: 12px;
+        padding: 9px 11px; margin-bottom: 10px;
       }
-      .subj-head {
-        display: flex; justify-content: space-between; align-items: center;
-        font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 7px;
+      .filter-head {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+        font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px;
+      }
+      .filter-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .mini-search {
+        padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 6px;
+        font-size: 11.5px; width: 130px; background: #fff; color: #0f172a;
       }
       .subj-link {
         background: none; border: none; color: #2563eb; cursor: pointer;
-        font-size: 12px; padding: 0; font-weight: 600;
+        font-size: 11.5px; padding: 0; font-weight: 600;
       }
-      .subj-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px 8px; }
-      .subj-item {
+      .check-grid-subj {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px;
+        max-height: 135px; overflow-y: auto; padding-right: 4px;
+      }
+      .check-grid-cls {
+        display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px 6px;
+        max-height: 92px; overflow-y: auto; padding-right: 4px;
+      }
+      .chk-item {
         display: flex; align-items: center; gap: 5px;
-        font-size: 12px; color: #1e293b; cursor: pointer; user-select: none;
+        font-size: 11.5px; color: #1e293b; cursor: pointer; user-select: none;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
+      .chk-item span { overflow: hidden; text-overflow: ellipsis; }
       .drop-box {
-        border: 2px dashed #94a3b8; border-radius: 10px; padding: 14px;
+        border: 2px dashed #94a3b8; border-radius: 10px; padding: 13px;
         text-align: center; background: #f8fafc; cursor: pointer; margin-bottom: 10px;
       }
       .drop-box:hover { border-color: #2563eb; background: #eff6ff; }
-      .drop-box strong { display: block; font-size: 13.5px; color: #1e3a8a; margin-bottom: 3px; }
-      .drop-box span { font-size: 12px; color: #64748b; }
-      .btn-row { display: flex; gap: 8px; margin-bottom: 10px; }
+      .drop-box strong { display: block; font-size: 13px; color: #1e3a8a; margin-bottom: 3px; }
+      .drop-box span { font-size: 11.5px; color: #64748b; }
+      .btn-row { display: flex; gap: 8px; margin-bottom: 9px; }
       .start-btn {
-        flex: 1; padding: 10px 14px; border: none; border-radius: 9px;
-        background: #2563eb; color: #fff; font-weight: 700; font-size: 14px; cursor: pointer;
+        flex: 1; padding: 9px 14px; border: none; border-radius: 9px;
+        background: #2563eb; color: #fff; font-weight: 700; font-size: 13.5px; cursor: pointer;
       }
       .start-btn:hover:not(:disabled) { background: #1d4ed8; }
       .start-btn:disabled { opacity: 0.6; cursor: not-allowed; }
       .btn-green {
-        flex: 1; padding: 10px 14px; border: none; border-radius: 9px;
-        background: #15803d; color: #fff; font-weight: 700; font-size: 14px; cursor: pointer;
+        flex: 1; padding: 9px 14px; border: none; border-radius: 9px;
+        background: #15803d; color: #fff; font-weight: 700; font-size: 13.5px; cursor: pointer;
       }
       .btn-green:hover:not(:disabled) { background: #166534; }
       .btn-green:disabled { opacity: 0.6; cursor: not-allowed; }
       .stop-btn {
-        padding: 10px 14px; border: 1px solid #fecaca; border-radius: 9px;
-        background: #fef2f2; color: #dc2626; font-weight: 600; font-size: 13px; cursor: pointer;
+        padding: 9px 14px; border: 1px solid #fecaca; border-radius: 9px;
+        background: #fef2f2; color: #dc2626; font-weight: 600; font-size: 12.5px; cursor: pointer;
         display: none;
       }
-      .track { background: #e2e8f0; border-radius: 999px; height: 10px; overflow: hidden; margin-bottom: 8px; }
+      .track { background: #e2e8f0; border-radius: 999px; height: 9px; overflow: hidden; margin-bottom: 8px; }
       .bar { width: 0%; height: 100%; background: #16a34a; transition: width 0.15s linear; }
       .log {
-        font-size: 12px; color: #475569; height: 155px; overflow-y: auto;
-        background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px;
+        font-size: 11.5px; color: #475569; height: 125px; overflow-y: auto;
+        background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 9px;
       }
       .log div { margin-bottom: 2px; }
-      .done-actions { display: none; margin-top: 10px; gap: 8px; }
+      .done-actions { display: none; margin-top: 9px; gap: 8px; }
     </style>
     <div class="backdrop">
       <div class="card">
@@ -321,13 +335,13 @@ export function getK12GradeCollectorCode() {
           <button id="tabUpload" class="mode-tab" type="button">2. Đưa điểm hàng loạt lên K12</button>
         </div>
 
-        <div id="statusEl" class="status">Đang kiểm tra danh sách khối, lớp và môn học...</div>
+        <div id="statusEl" class="status">Đang đọc danh sách khối, lớp và tất cả các môn từ K12Online...</div>
 
         <!-- Pane 1: Download templates -->
         <div id="paneDownload" style="display:none;">
-          <div class="grid2">
+          <div class="grid2" style="margin-bottom:8px;">
             <div>
-              <label class="label" for="gradeScope">Phạm vi Khối / Lớp:</label>
+              <label class="label" for="gradeScope">Phạm vi Khối:</label>
               <select id="gradeScope" class="sel">
                 <option value="ALL">Tất cả Khối 10, 11, 12</option>
                 <option value="10">Chỉ Khối 10</option>
@@ -336,23 +350,38 @@ export function getK12GradeCollectorCode() {
               </select>
             </div>
             <div>
-              <label class="label" for="subjectScope">Phạm vi Môn học:</label>
-              <select id="subjectScope" class="sel">
-                <option value="FILTERED">Chỉ các môn đã tích bên dưới</option>
-                <option value="ALL">Tất cả môn trong danh sách K12</option>
+              <label class="label" for="classQuickPick">Chọn nhanh 1 lớp (hoặc tích bên dưới):</label>
+              <select id="classQuickPick" class="sel">
+                <option value="MULTI">Theo danh sách lớp đã tích bên dưới</option>
               </select>
             </div>
           </div>
-          <div id="subjBoxEl" class="subj-box">
-            <div class="subj-head">
-              <span>Chọn môn cần tải (tự bỏ qua GD tập thể / môn phụ):</span>
-              <span>
+
+          <div id="clsBoxEl" class="filter-box">
+            <div class="filter-head">
+              <span id="clsCountLabel">Lọc theo Lớp học:</span>
+              <div class="filter-actions">
+                <input id="clsSearchInp" class="mini-search" type="text" placeholder="Tìm lớp (VD: 10A1)..." />
+                <button id="clsAllBtn" class="subj-link" type="button">Tất cả</button> ·
+                <button id="clsNoneBtn" class="subj-link" type="button">Bỏ hết</button>
+              </div>
+            </div>
+            <div id="clsGridEl" class="check-grid-cls"></div>
+          </div>
+
+          <div id="subjBoxEl" class="filter-box">
+            <div class="filter-head">
+              <span id="subjCountLabel">Tất cả các môn trên K12:</span>
+              <div class="filter-actions">
+                <input id="subjSearchInp" class="mini-search" type="text" placeholder="Tìm tên môn..." />
+                <button id="subjDefaultBtn" class="subj-link" type="button">Mặc định</button> ·
                 <button id="subjAllBtn" class="subj-link" type="button">Tất cả</button> ·
                 <button id="subjNoneBtn" class="subj-link" type="button">Bỏ hết</button>
-              </span>
+              </div>
             </div>
-            <div id="subjGridEl" class="subj-grid"></div>
+            <div id="subjGridEl" class="check-grid-subj"></div>
           </div>
+
           <div class="btn-row">
             <button id="startBtn" class="start-btn" type="button">Bắt đầu tải tất cả về 1 file .ZIP</button>
             <button id="stopDlBtn" class="stop-btn" type="button">Dừng &amp; Lưu ngay</button>
@@ -366,14 +395,20 @@ export function getK12GradeCollectorCode() {
             <strong id="upPickLabel">Bấm để chọn file K12_BangDiem_DaNhap_....zip</strong>
             <span>Hoặc chọn cùng lúc nhiều file .xlsx đã điền điểm từ phần mềm</span>
           </div>
-          <div class="grid2" style="margin-bottom:8px;">
+          <div class="grid3">
             <div>
               <label class="label" for="upGradeScope">Phạm vi Khối:</label>
               <select id="upGradeScope" class="sel">
-                <option value="ALL">Tất cả Khối 10, 11, 12</option>
+                <option value="ALL">Tất cả Khối</option>
                 <option value="10">Chỉ Khối 10</option>
                 <option value="11">Chỉ Khối 11</option>
                 <option value="12">Chỉ Khối 12</option>
+              </select>
+            </div>
+            <div>
+              <label class="label" for="upClassScope">Phạm vi Lớp:</label>
+              <select id="upClassScope" class="sel">
+                <option value="ALL">Tất cả các lớp</option>
               </select>
             </div>
             <div>
@@ -420,8 +455,13 @@ export function getK12GradeCollectorCode() {
   const paneUpload = shadow.getElementById('paneUpload');
 
   const gradeScopeEl = shadow.getElementById('gradeScope');
-  const subjectScopeEl = shadow.getElementById('subjectScope');
-  const subjBoxEl = shadow.getElementById('subjBoxEl');
+  const classQuickPick = shadow.getElementById('classQuickPick');
+  const clsBoxEl = shadow.getElementById('clsBoxEl');
+  const clsCountLabel = shadow.getElementById('clsCountLabel');
+  const clsSearchInp = shadow.getElementById('clsSearchInp');
+  const clsGridEl = shadow.getElementById('clsGridEl');
+  const subjCountLabel = shadow.getElementById('subjCountLabel');
+  const subjSearchInp = shadow.getElementById('subjSearchInp');
   const subjGridEl = shadow.getElementById('subjGridEl');
   const startBtn = shadow.getElementById('startBtn');
   const stopDlBtn = shadow.getElementById('stopDlBtn');
@@ -430,6 +470,7 @@ export function getK12GradeCollectorCode() {
   const upDropBox = shadow.getElementById('upDropBox');
   const upPickLabel = shadow.getElementById('upPickLabel');
   const upGradeScope = shadow.getElementById('upGradeScope');
+  const upClassScope = shadow.getElementById('upClassScope');
   const upSubjectScope = shadow.getElementById('upSubjectScope');
   const upDelaySec = shadow.getElementById('upDelaySec');
   const upSkipDone = shadow.getElementById('upSkipDone');
@@ -437,6 +478,24 @@ export function getK12GradeCollectorCode() {
   const upReadyCount = shadow.getElementById('upReadyCount');
   const startUploadBtn = shadow.getElementById('startUploadBtn');
   const stopUpBtn = shadow.getElementById('stopUpBtn');
+
+  const barEl = shadow.getElementById('barEl');
+  const logEl = shadow.getElementById('logEl');
+  const doneEl = shadow.getElementById('doneEl');
+
+  let aborted = false;
+
+  shadow.getElementById('closeBtn').onclick = () => {
+    aborted = true;
+    host.remove();
+  };
+
+  const log = (msg) => {
+    const p = document.createElement('div');
+    p.textContent = msg;
+    logEl.appendChild(p);
+    logEl.scrollTop = logEl.scrollHeight;
+  };
 
   const HIST_KEY = '__k12_grade_uploaded_v1__';
   const loadDoneSet = () => {
@@ -457,51 +516,7 @@ export function getK12GradeCollectorCode() {
     log('Đã xóa lịch sử các file đã đẩy.');
   };
 
-  const barEl = shadow.getElementById('barEl');
-  const logEl = shadow.getElementById('logEl');
-  const doneEl = shadow.getElementById('doneEl');
-
-  let aborted = false;
-  let activeMode = 'download';
-
-  shadow.getElementById('closeBtn').onclick = () => {
-    aborted = true;
-    host.remove();
-  };
-
-  const log = (msg) => {
-    const p = document.createElement('div');
-    p.textContent = msg;
-    logEl.appendChild(p);
-    logEl.scrollTop = logEl.scrollHeight;
-  };
-
-  SUBJECT_CHOICES.forEach((sc) => {
-    const lbl = document.createElement('label');
-    lbl.className = 'subj-item';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.value = sc.key;
-    cb.checked = sc.def;
-    const sp = document.createElement('span');
-    sp.textContent = sc.label;
-    lbl.appendChild(cb);
-    lbl.appendChild(sp);
-    subjGridEl.appendChild(lbl);
-  });
-
-  subjectScopeEl.onchange = () => {
-    subjBoxEl.style.display = subjectScopeEl.value === 'FILTERED' ? 'block' : 'none';
-  };
-  shadow.getElementById('subjAllBtn').onclick = () => {
-    subjGridEl.querySelectorAll('input[type="checkbox"]').forEach((c) => { c.checked = true; });
-  };
-  shadow.getElementById('subjNoneBtn').onclick = () => {
-    subjGridEl.querySelectorAll('input[type="checkbox"]').forEach((c) => { c.checked = false; });
-  };
-
   const switchMode = (m) => {
-    activeMode = m;
     tabDownload.classList.toggle('active', m === 'download');
     tabUpload.classList.toggle('active', m === 'upload');
     paneDownload.style.display = m === 'download' ? 'block' : 'none';
@@ -568,9 +583,6 @@ export function getK12GradeCollectorCode() {
     return;
   }
 
-  statusEl.innerHTML = \`Sẵn sàng! Đã nhận diện <b>\${gradeOptions.length} khối</b> và <b>\${initialSubjectOptions.length} môn</b> trên K12Online. Chọn chức năng muốn chạy bên dưới.\`;
-  paneDownload.style.display = 'block';
-
   function parseClassListJson(payload) {
     const out = [];
     const seen = new Set();
@@ -613,11 +625,17 @@ export function getK12GradeCollectorCode() {
     return out;
   }
 
+  const classesCacheByGrade = new Map();
   async function fetchClassesForGrade(gradeVal) {
+    if (classesCacheByGrade.has(gradeVal)) return classesCacheByGrade.get(gradeVal);
+
     const curGrade = document.querySelector('select[name="filters[grades]"]')?.value || '';
     if (curGrade === gradeVal) {
       const local = extractSelectOptions(document, 'filters[classroomId]');
-      if (local.length > 0) return local;
+      if (local.length > 0) {
+        classesCacheByGrade.set(gradeVal, local);
+        return local;
+      }
     }
 
     const apiBase = \`\${location.origin}/\${schoolCode}/api/LMS/Classroom/SchoolYearClass/selectList\`;
@@ -645,7 +663,10 @@ export function getK12GradeCollectorCode() {
         const txt = await res.text();
         if (/^\\s*[\\{\\[]/.test(txt)) {
           const parsed = parseClassListJson(JSON.parse(txt));
-          if (parsed.length > 0) return parsed;
+          if (parsed.length > 0) {
+            classesCacheByGrade.set(gradeVal, parsed);
+            return parsed;
+          }
         }
       } catch {}
     }
@@ -700,11 +721,177 @@ export function getK12GradeCollectorCode() {
             }
           });
         });
-        if (classesViaVhv.length > 0) return classesViaVhv;
+        if (classesViaVhv.length > 0) {
+          classesCacheByGrade.set(gradeVal, classesViaVhv);
+          return classesViaVhv;
+        }
       } catch {}
     }
     return [];
   }
+
+  // Build dynamic Subject checklist from ALL subjects in K12's dropdown
+  const subjectEntries = [...initialSubjectOptions].sort((a, b) => {
+    const aDef = DEFAULT_SUBJECT_KEYS.has(normSubjKey(a.label)) ? 0 : 1;
+    const bDef = DEFAULT_SUBJECT_KEYS.has(normSubjKey(b.label)) ? 0 : 1;
+    if (aDef !== bDef) return aDef - bDef;
+    return a.label.localeCompare(b.label, 'vi');
+  });
+
+  const subjectCheckedSet = new Set(
+    subjectEntries
+      .filter((s) => DEFAULT_SUBJECT_KEYS.has(normSubjKey(s.label)))
+      .map((s) => s.value)
+  );
+
+  function renderSubjectChecklist() {
+    const q = clean(subjSearchInp.value).toLowerCase();
+    subjGridEl.textContent = '';
+    for (const s of subjectEntries) {
+      if (q && !s.label.toLowerCase().includes(q)) continue;
+      const lbl = document.createElement('label');
+      lbl.className = 'chk-item';
+      lbl.title = s.label;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = s.value;
+      cb.checked = subjectCheckedSet.has(s.value);
+      cb.onchange = () => {
+        if (cb.checked) subjectCheckedSet.add(s.value);
+        else subjectCheckedSet.delete(s.value);
+        updateSubjCountLabel();
+      };
+      const sp = document.createElement('span');
+      sp.textContent = s.label;
+      lbl.appendChild(cb);
+      lbl.appendChild(sp);
+      subjGridEl.appendChild(lbl);
+    }
+    updateSubjCountLabel();
+  }
+
+  function updateSubjCountLabel() {
+    subjCountLabel.textContent = \`Các môn trên K12 (đã chọn \${subjectCheckedSet.size}/\${subjectEntries.length} môn):\`;
+  }
+
+  subjSearchInp.oninput = renderSubjectChecklist;
+  shadow.getElementById('subjDefaultBtn').onclick = () => {
+    subjectCheckedSet.clear();
+    subjectEntries.forEach((s) => {
+      if (DEFAULT_SUBJECT_KEYS.has(normSubjKey(s.label))) subjectCheckedSet.add(s.value);
+    });
+    renderSubjectChecklist();
+  };
+  shadow.getElementById('subjAllBtn').onclick = () => {
+    subjectEntries.forEach((s) => subjectCheckedSet.add(s.value));
+    renderSubjectChecklist();
+  };
+  shadow.getElementById('subjNoneBtn').onclick = () => {
+    subjectCheckedSet.clear();
+    renderSubjectChecklist();
+  };
+  renderSubjectChecklist();
+
+  // Dynamic Class checklist for Mode 1
+  let allSchoolClasses = [];
+  const classCheckedSet = new Set();
+
+  function getClassesForSelectedGrade() {
+    const g = gradeScopeEl.value;
+    return g === 'ALL'
+      ? allSchoolClasses
+      : allSchoolClasses.filter((c) => c.grade === g || c.label.startsWith(g));
+  }
+
+  function renderClassChecklist() {
+    const gClasses = getClassesForSelectedGrade();
+    const q = clean(clsSearchInp.value).toLowerCase();
+
+    const prevQuick = classQuickPick.value;
+    classQuickPick.innerHTML = '<option value="MULTI">Theo danh sách lớp đã tích bên dưới</option>';
+    gClasses.forEach((c) => {
+      const o = document.createElement('option');
+      o.value = c.value;
+      o.textContent = c.label;
+      classQuickPick.appendChild(o);
+    });
+    if (gClasses.some((c) => c.value === prevQuick)) classQuickPick.value = prevQuick;
+
+    clsGridEl.textContent = '';
+    for (const c of gClasses) {
+      if (q && !c.label.toLowerCase().includes(q)) continue;
+      const lbl = document.createElement('label');
+      lbl.className = 'chk-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = c.value;
+      cb.checked = classCheckedSet.has(c.value);
+      cb.onchange = () => {
+        if (cb.checked) classCheckedSet.add(c.value);
+        else classCheckedSet.delete(c.value);
+        classQuickPick.value = 'MULTI';
+        updateClsCountLabel();
+      };
+      const sp = document.createElement('span');
+      sp.textContent = c.label;
+      lbl.appendChild(cb);
+      lbl.appendChild(sp);
+      clsGridEl.appendChild(lbl);
+    }
+    updateClsCountLabel();
+  }
+
+  function updateClsCountLabel() {
+    const gClasses = getClassesForSelectedGrade();
+    const selectedInGrade = gClasses.filter((c) => classCheckedSet.has(c.value)).length;
+    clsCountLabel.textContent = \`Lọc theo Lớp học (đã chọn \${selectedInGrade}/\${gClasses.length} lớp):\`;
+  }
+
+  classQuickPick.onchange = () => {
+    const val = classQuickPick.value;
+    if (val !== 'MULTI') {
+      clsBoxEl.style.opacity = '0.55';
+    } else {
+      clsBoxEl.style.opacity = '1';
+    }
+  };
+  gradeScopeEl.onchange = () => {
+    const gClasses = getClassesForSelectedGrade();
+    classCheckedSet.clear();
+    gClasses.forEach((c) => classCheckedSet.add(c.value));
+    classQuickPick.value = 'MULTI';
+    clsBoxEl.style.opacity = '1';
+    renderClassChecklist();
+  };
+  clsSearchInp.oninput = renderClassChecklist;
+  shadow.getElementById('clsAllBtn').onclick = () => {
+    getClassesForSelectedGrade().forEach((c) => classCheckedSet.add(c.value));
+    classQuickPick.value = 'MULTI';
+    clsBoxEl.style.opacity = '1';
+    renderClassChecklist();
+  };
+  shadow.getElementById('clsNoneBtn').onclick = () => {
+    getClassesForSelectedGrade().forEach((c) => classCheckedSet.delete(c.value));
+    classQuickPick.value = 'MULTI';
+    clsBoxEl.style.opacity = '1';
+    renderClassChecklist();
+  };
+
+  // Preload all classes across Grades 10, 11, 12 in parallel
+  paneDownload.style.display = 'block';
+  const loadedGrades = await Promise.all(
+    gradeOptions.map(async (g) => {
+      const list = await fetchClassesForGrade(g.value);
+      return list.map((c) => ({ ...c, grade: g.value }));
+    })
+  );
+  allSchoolClasses = loadedGrades
+    .flat()
+    .sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }));
+  allSchoolClasses.forEach((c) => classCheckedSet.add(c.value));
+  renderClassChecklist();
+
+  statusEl.innerHTML = \`Sẵn sàng! Đã tải <b>\${allSchoolClasses.length} lớp</b> (\${gradeOptions.length} khối) và <b>\${subjectEntries.length} môn</b> từ K12Online (mặc định tích sẵn \${subjectCheckedSet.size} môn chính).\`;
 
   let importFormMeta = null;
   async function resolveImportFormMeta(sampleGrade = '10', sampleClassId = '', sampleSubjectCode = '08') {
@@ -795,48 +982,36 @@ export function getK12GradeCollectorCode() {
     const manifest = [];
 
     try {
-      const gScope = gradeScopeEl.value;
-      const sScope = subjectScopeEl.value;
-
-      let targetSubjects = [...initialSubjectOptions];
-      if (sScope === 'FILTERED') {
-        const allowedKeys = new Set(
-          Array.from(subjGridEl.querySelectorAll('input[type="checkbox"]:checked')).map((c) => c.value)
-        );
-        targetSubjects = targetSubjects.filter((s) => allowedKeys.has(normSubjKey(s.label)));
-      }
+      const targetSubjects = subjectEntries.filter((s) => subjectCheckedSet.has(s.value));
       if (targetSubjects.length === 0) {
         statusEl.innerHTML = '<span style="color:#dc2626;font-weight:700;">Chưa chọn môn học nào để tải!</span>';
         return;
       }
-      log(\`Đã chọn \${targetSubjects.length} môn: \${targetSubjects.map((s) => s.label).join(', ')}\`);
 
-      const targetGrades = gScope === 'ALL'
-        ? gradeOptions
-        : gradeOptions.filter((g) => g.value === gScope || g.label.includes(gScope));
-
-      const allClassTasks = [];
-      for (const g of targetGrades) {
-        if (aborted) break;
-        statusEl.textContent = \`Đang lấy danh sách lớp \${g.label}...\`;
-        const clsList = await fetchClassesForGrade(g.value);
-        log(\`→ \${g.label}: \${clsList.length} lớp (\${clsList.map((c) => c.label).join(', ')})\`);
-        for (const c of clsList) {
-          allClassTasks.push({ grade: g.value, classId: c.value, className: c.label });
-        }
+      const gClasses = getClassesForSelectedGrade();
+      let allClassTasks = [];
+      if (classQuickPick.value !== 'MULTI') {
+        const picked = gClasses.find((c) => c.value === classQuickPick.value);
+        if (picked) allClassTasks = [{ grade: picked.grade, classId: picked.value, className: picked.label }];
+      } else {
+        allClassTasks = gClasses
+          .filter((c) => classCheckedSet.has(c.value))
+          .map((c) => ({ grade: c.grade, classId: c.value, className: c.label }));
       }
 
       if (allClassTasks.length === 0) {
-        statusEl.innerHTML = '<span style="color:#dc2626;font-weight:700;">Không lấy được danh sách lớp nào!</span>';
+        statusEl.innerHTML = '<span style="color:#dc2626;font-weight:700;">Chưa chọn lớp nào để tải!</span>';
         return;
       }
+
+      log(\`Đã chọn \${allClassTasks.length} lớp × \${targetSubjects.length} môn: \${targetSubjects.map((s) => s.label).join(', ')}\`);
 
       const meta = await resolveImportFormMeta(
         allClassTasks[0].grade,
         allClassTasks[0].classId,
         targetSubjects[0].value
       );
-      log(\`Đã kết nối máy chủ K12Online, bắt đầu tải \${allClassTasks.length} lớp × \${targetSubjects.length} môn...\`);
+      log(\`Đã kết nối máy chủ K12Online, bắt đầu tải \${allClassTasks.length * targetSubjects.length} bảng điểm mẫu...\`);
 
       const jobs = [];
       for (const cls of allClassTasks) {
@@ -906,7 +1081,7 @@ export function getK12GradeCollectorCode() {
         statusEl.innerHTML = '<span style="color:#dc2626;font-weight:700;">Chưa tải được file Excel nào!</span> Kiểm tra lại log bên dưới.';
       } else {
         const manifestBytes = new TextEncoder().encode(JSON.stringify({
-          source: 'k12online-grade-collector-v4',
+          source: 'k12online-grade-collector-v5',
           exportedAt: new Date().toISOString(),
           count: manifest.length,
           files: manifest,
@@ -961,13 +1136,9 @@ export function getK12GradeCollectorCode() {
     logEl.textContent = '';
     statusEl.textContent = 'Đang đọc danh sách file điểm cần đẩy lên K12...';
 
-    // Ensure class & subject maps from K12
     const classMapByNorm = new Map();
-    for (const g of gradeOptions) {
-      const clsList = await fetchClassesForGrade(g.value);
-      for (const c of clsList) {
-        classMapByNorm.set(normClass(c.label), { classId: c.value, className: c.label, grade: g.value });
-      }
+    for (const c of allSchoolClasses) {
+      classMapByNorm.set(normClass(c.label), { classId: c.value, className: c.label, grade: c.grade });
     }
     const subjByKey = new Map();
     for (const s of initialSubjectOptions) {
@@ -1038,7 +1209,19 @@ export function getK12GradeCollectorCode() {
 
     const readyItems = loadedUploadItems.filter((it) => it.classId && it.codeSubject);
     const readyCount = readyItems.length;
-    const uniqSubj = Array.from(new Set(readyItems.map((it) => it.subjectName).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'vi'));
+
+    const uniqClasses = Array.from(new Set(readyItems.map((it) => it.className).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+    upClassScope.innerHTML = '<option value="ALL">Tất cả các lớp</option>';
+    uniqClasses.forEach((cn) => {
+      const o = document.createElement('option');
+      o.value = cn;
+      o.textContent = cn;
+      upClassScope.appendChild(o);
+    });
+
+    const uniqSubj = Array.from(new Set(readyItems.map((it) => it.subjectName).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'vi'));
     upSubjectScope.innerHTML = '<option value="ALL">Tất cả các môn</option>';
     uniqSubj.forEach((sn) => {
       const o = document.createElement('option');
@@ -1091,7 +1274,6 @@ export function getK12GradeCollectorCode() {
       throw new Error(data?.message || data?.error || txt.slice(0, 120) || 'Không gửi được file');
     }
 
-    // Poll TaskQueue until processed
     const checkUrl = \`\${location.origin}/api/Data/TaskQueue/Account/TaskQueue/check\`;
     for (let attempt = 0; attempt < 40; attempt++) {
       await sleep(500);
@@ -1136,6 +1318,7 @@ export function getK12GradeCollectorCode() {
 
   startUploadBtn.onclick = async () => {
     const gScope = upGradeScope.value;
+    const cScope = upClassScope.value;
     const sScope = upSubjectScope.value;
     const skipDone = upSkipDone.checked;
     const delaySec = Math.max(1, Math.min(120, Number(upDelaySec.value) || 31));
@@ -1143,6 +1326,7 @@ export function getK12GradeCollectorCode() {
     const targets = loadedUploadItems.filter((it) => {
       if (!it.classId || !it.codeSubject) return false;
       if (gScope !== 'ALL' && it.grade !== gScope && !it.className.startsWith(gScope)) return false;
+      if (cScope !== 'ALL' && it.className !== cScope) return false;
       if (sScope !== 'ALL' && it.subjectName !== sScope) return false;
       if (skipDone && doneHistory.has(it.classId + '::' + it.codeSubject)) return false;
       return true;
